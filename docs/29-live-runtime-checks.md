@@ -617,6 +617,21 @@ Impact:
 - **Anyone in Wi-Fi range can join the hotspot** with the default passphrase. The SSID is broadcast and its prefix is
   fixed per mode (`CarLink-`, `Airplay-`, `EveLink-`, `Carpuride_wifi-` plus a per-unit suffix). A client on the
   hotspot reaches every listener in §4/§16.3, including AirPlay on TCP 7000.
+- **Reproducing the crack** (macOS, Apple-silicon GPU; any hashcat host works):
+
+  ```sh
+  brew install hashcat
+  echo '$1$xvD2MFQL$mJLupzaSgmoFwggj1q6HC1' > md5crypt.txt   # /etc/passwd root, mode 500
+  echo '91rMiZzGliXHM' > descrypt.txt                       # /etc/shadow root, mode 1500
+  # wordlist: rockyou.txt (SecLists, Passwords/Leaked-Databases); rules: hashcat's rules/best66.rule
+  hashcat -m 500  -O -w 3 md5crypt.txt rockyou.txt -r best66.rule   # -> te232, in seconds
+  printf 'tina\nallwinner\nroot\n' > vendor.txt
+  hashcat -m 1500 -O -w 3 descrypt.txt vendor.txt                   # -> tina
+  openssl passwd -1 -salt xvD2MFQL te232                             # reproduces the passwd hash
+  ```
+
+  The hashes come straight from the stock squashfs (`/etc/passwd`, `/etc/shadow`; doc 04 unpacks it), so no
+  unit access is needed.
 - **The root console password is `te232`.** With the UART pins (doc 03), anyone gets a root shell on a stock unit
   without FEL or flash access.
 - In the stock image no adbd is running (the adb on this unit is an owner-added overlay hook), so joining the hotspot
@@ -660,7 +675,9 @@ doc 20's "misc-partition efex path": it is inactive.
   and not recorded). `sunxi-fel wdreset` then rebooted it straight back into Linux (28 s). boot0 had cleared the flag,
   so there was no FEL loop.
 - **Prerequisite: root, which on a stock unit itself needs physical access.** On the test unit, root came from the
-  owner's adb overlay hook, which was installed earlier **through FEL** (doc 02). A stock unit runs no adbd, the
+  owner's adb hook, installed earlier **through FEL**: doc 02 (FEL via the SD-card stub, full backup), then doc 08
+  (USB adb through a DTB patch written with `sunxi-fel spiflash-write`), then doc 11 (adbd on TCP 5555 plus the
+  `S98usbadb` overlay hook). A stock unit runs no adbd, the
   `tc_daemon` FIFO is root-only (§18.1), and DebugIPC is loopback-only (§15.2). No remote path to root was found.
   The other way in is the serial console with the default password (§19), which also needs the case open.
 - **Impact, scoped accordingly:** for someone who already has root, the register write replaces the SD card or
