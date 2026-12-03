@@ -144,6 +144,7 @@ Lifecycle [static]:
   The boot log shows `sevice openfifo:...domainread`, then `...domainwrite`, with `is_sevice:1`.
 - Because the FIFOs are mode 0666 (minus umask), any local process can write frames into `...domainread` while
   `bts_daemon` runs (w5/0003, static). The live permissions are not yet checked (see checklist).
+  **Corrected (doc 29 §3):** live they are 0644 (`prw-r--r--`, root:root), so only root can write them.
 - An `IPCLinkSocket` transport exists in the same class (`sdvcam` 0x2d24f4..0x2d2c58); no use with a path was found in
   this image [static; w3/0007].
 
@@ -232,15 +233,22 @@ except where a conflict id is shown. Payload layouts [static] (w3/0009, w5/0005)
 | 85 / 86 | `VOICECALL_SOURCE_CONTROL_AUDIO_START_STREAM` / `_STOP_STREAM` | none | 0xd6358 (85) | |
 | 91 | `SPP_CONNECT` | 59 B: `u32 id; char a[18]; char b[37]` (address and UUID strings) | 0xd447c | |
 | 92 | `SPP_DISCONNECT` | u32 id | 0xd458c | |
-| 93 | `SPP_WRITE` | `u8 id; u32 len LE; data[len]; 0x00` (len+6 B) | 0xd332c | `bts_daemon` reads `{id, ptr, len}`, so a parser layer reshapes it [inferred] |
+| 93 | `SPP_WRITE` | `u8 id; u32 len LE; data[len]; 0x00` (len+6 B) | 0xd332c | reshaped to `{id, ptr, len}` by the dispatch layer 0x3d94c (bounds check `len+5 < 0x9c4`) [static] |
 | 97 / 98 / 99 | `BLE_ADV_ENABLE` (u32) / `BLE_ADV_PARAMS` (14 B) / `BLE_ADV_DATA` (`u8 len; data`) | | 0xd3414 (99); generic senders 0xd5dec, 0xd5c68 for 97, 98 [inferred] | |
-| 100 | unnamed | 1 B | 0xd32b8, 0xd32d4 | ignored by `OnParserInfo` per W3 and W5; see C1 |
+| 100 | **1-byte envelope** | 1 B sub-command | 0xd32b8, 0xd32d4 | unwrapped by the dispatch layer 0x3d94c: `OnParserInfo` runs case `data[0]`, never case 100 (C1, resolved) |
 | 101 / 102 | start / stop flow audio | 260 B `char flow_path[256]; u32 is_service` / none | 0xd6190, 0xd6250 | section 7 |
 | 103 | unnamed | none | 0xd328c | ignored by `OnParserInfo` |
 | 106 | raw passthrough | variable | | gating disputed, C9 |
 
 Ignored codes in `bts_daemon` (fall to `break`): 17-45, 47, 49-51, 56-61, 66-70, 74-77, 83, 84, 87-90, 94-96, 100,
-103-105.
+103-105. Case 100 is dead only because cmd 100 never reaches the switch as 100 (see below).
+
+**Dispatch layer between the pipe and `OnParserInfo` [static; `bts_daemon` 0x3d94c, called from the receive consumer
+0x3dabc].** It picks the code passed to `OnParserInfo` (vtable slot +8): cmd 100 becomes `data[0]` (the generic 1-byte
+envelope); cmd 99 `BLE_ADV_DATA` is passed with `len+1`; cmd 93 `SPP_WRITE` is reshaped to `{id, u32 len, data}`; every
+other cmd byte is passed as is. So on the wire, `sdvcam` sends DISCONNECT, REMOVEALL, START_SCAN and STOP_SCAN as cmd 100
+with sub-codes 0x0b / 7 / 8 / 9 (builder 0xd32b8; 23 `sdvcam` call sites use it, including SYNC = 1 and the payload-less
+A2DP / AVRCP / HFP / call controls). The "payload: none" entries above describe the handler, not the wire frame.
 
 **Internal command codes and queueing [static; w5/0005, `bts_daemon` 0x21150, 0x1afc0, API 0x1bdac-0x1cbcc].**
 `OnParserInfo` calls a wrapper (0x3ac00-0x3ae74) that calls a `BtsManager` API function, each of which pushes an
@@ -266,7 +274,7 @@ The name "UPDATE_UUIDS" for cmd 12 is W5's label; there is no log string for it 
 **Commands wait until BTstack is ready.** Internal commands go into a deque (`+0xec`) and are signalled with a 1-byte
 write to a self-pipe (`+0x2fc`), but only once the ready flag (`+0xc8`) is set (0x1afc0). Anything sent before READY
 stays queued until `sdvcam` sends cmd 1 (SYNC_COMMAND_PROCESS). The capture shows this as `Command size:4` right after
-READY [static; the capture match is inferred]. W5 also notes that the vendor binding object may gate the ready flag
+READY [static; the capture match is inferred] (confirmed live, doc 29 §11.2). W5 also notes that the vendor binding object may gate the ready flag
 (doc 24 section 4, inferred).
 
 **CONNECT behaviour [static; w5/0005, `bts_daemon` 0x21150].** Not connected: `hci_create_connection`, target kept at
@@ -278,7 +286,7 @@ drops A. Whether `sdvcam` then retries is needs-runtime.
 cmd 91 to `bts_daemon`, iAP2 bytes in `tclink` event 16 then BTS cmd 93, and back as BTS event, then `ITcLinkCmd`
 method 20 (`btSppData`). Doc 14's `btSPPConnect id:5` is this path. Wi-Fi credentials travel in these buffers, and
 `bts_daemon` logs SPP buffers in hex, so saved logcats can hold them (location only; see w5 ledger 0009 and w3 ledger
-0015, outside this list).
+0015, outside this list). (Live SPP_CONNECT / SPP_WRITE sequence with iAP2 markers: doc 29 §11.3.)
 
 ### 6.2 bts_daemon to sdvcam
 
@@ -308,7 +316,7 @@ status code (sender 0x39f08); some events are dedicated commands with their own 
 | 0x17 / 0x18 | `PAIRED_SUCCESS` / `PAIRED_FAILED` | status 0x1a / 0x1b |
 | 0x19 / 0x1a | `SCAN_STARTED` / `SCAN_STOPPED` | status 0x1c / 0x1d |
 | 0x1b | `CONNECTED` | name stored, sent later as cmd 0x1e |
-| 0x1c | `DISCONNECTED` | status 0x24, only if a CONNECT was pending |
+| 0x1c | `DISCONNECTED` (internal) | status 0x24 = `CONNECT_FAILED`, only if a CONNECT was pending; the IPC `DISCONNECTED` is status 0x1f (C5) |
 | 0x1d / 0x1e / 0x1f | `UUIDS_UPDATE_START` / one uuid / `END` | status 0x20 / cmd 0x21 (37 B) / status 0x22 |
 | 0x21 | `CONNECT_FAILED` | status 0x24 |
 | 0x22 | `REMOTE_FORGET_THIS` | cmd 0x25 with 18 B address |
@@ -323,7 +331,10 @@ status code (sender 0x39f08); some events are dedicated commands with their own 
 Exact W5 mapping for the unnamed group: internal events 0x3b, 0x3e, 0x41, 0x4b, 0x51-0x54, 0x5d-0x60, 0x6a, 0x6b,
 0x6d-0x70 go out as status 0x2f, 0x31, 0x33, 0x3d, 0x42-0x45, 0x4a-0x4d, 0x53, 0x54, 0x57-0x5a (w5/0006, static;
 senders 0x39f08 status, 0x3de78 18 B, 0x3df40 256 B, 0x3db24 scan list, message ctor 0x3d904). The `CONNECTED` name is
-only stored at event 0x1b and sent later as cmd 0x1e; `DISCONNECTED` (0x1c) is reported only when a CONNECT was pending.
+only stored at event 0x1b and sent later as cmd 0x1e; internal event 0x1c is reported (as status 0x24, `CONNECT_FAILED`) only when a CONNECT was pending. The IPC
+`DISCONNECTED` that `sdvcam` handles (case 0x1f, lambda 0xd2504) is status 0x1f, sent when both profiles are down and the
+ACL drops. Status events travel as the same cmd-100 envelope (sender 0x39f08: cmd 100, `data[0]` = status) and are unwrapped
+the same way on the `sdvcam` side.
 
 Names for status codes 0x2f-0x5a would be in `sdvcam`'s `BtsLinkClient`, not `bts_daemon` (w5/0006).
 
@@ -434,6 +445,8 @@ Findings that change docs 01-18 (those docs are not edited here):
 ## Conflicts for review
 
 Both claims are kept; none is chosen. The same list is in `_compiled/conflicts-08.md` of the research tree.
+**Update 2026-12-03:** C1-C7 were resolved from the gap-filled Ghidra dump and checked against the live log (doc 29);
+each carries a **Resolved** line. C8-C12 stay open.
 
 **C1. How `sdvcam` sends DISCONNECT (and REMOVEALL, START_SCAN, STOP_SCAN).**
 - W3 (w3/0009, static): cmd 11 is `MANAGER_CONTROL_DISCONNECT` with no payload, frame `2e 0b 00 00 00 00 f4`; codes 7, 8, 9, 11
@@ -446,39 +459,61 @@ Both claims are kept; none is chosen. The same list is in `_compiled/conflicts-0
 - W5 (w5/0005, static): case 11 is `DISCONNECT`; cmd 100 is in the ignored list. W5 also uses cmd 100 as the status-frame form of events (w5/0006).
 - Open: if `bts_daemon` ignores cmd 100, W4's form would have no effect, unless a parser layer between the pipe and
   `OnParserInfo` expands cmd 100 into the 7/8/9/11 cases. No finding shows that.
+- Live (doc 29 §11.4): a DISCONNECT from `sdvcam` is acted on (HFP, A2DP and ACL torn down); the wire bytes were not captured.
+- **Resolved (static):** W4 is right about the wire bytes, and W3 and W5 are right about the handler. The "parser layer" exists:
+  `bts_daemon` 0x3d94c unwraps cmd 100 to its payload byte before `OnParserInfo`. So `2e 64 01 00 00 00 0b 8f` runs case 0x0b
+  (0x3ade0, logs `MANAGER_CONTROL_DISCONNECT`), and sub-codes 7, 8 and 9 run REMOVEALL (0x3ae08) and START/STOP_SCAN.
+  This matches the live log. Doc 14's bare `2e 0b ...` frame is not what `sdvcam` sends. Injected, it would still
+  disconnect: any other cmd byte is passed through to the same case.
 
 **C2. Wire form of `bts_daemon` to `sdvcam` events.**
 - W3 (w3/0009): events are frame command bytes 17..108 dispatched by `sdvcam` at 0xd6a54 (17 `READY`, 31 `DISCONNECTED`).
 - W5 (w5/0006): most events are frame cmd 0x64 with a 1-byte status payload (READY is status 0x11 = 17); only some events have
   dedicated command bytes (0x12, 0x14, 0x15, 0x19, 0x1e, 0x21, 0x25, 0x38-0x3c, 0x46). The numbers overlap (status 0x11 versus
   command 17), so both may describe the same switch, but neither finding says so, and W3 never mentions the cmd 0x64 wrapper.
+- **Resolved (static):** both describe the same switch. W5 gives the wire form (cmd 0x64 + status, sender 0x39f08) and W3 the
+  code after unwrapping. Payload-bearing events use their own cmd bytes (0x15/0x16 18 B via 0x3de78, 0x1e 256 B via 0x3df40,
+  0x19 scan list via 0x3db24). The `sdvcam` receiver 0xd6a54 has the same shape, including a dead `case 100`. The `sdvcam`-side
+  unwrap is inferred from the shared IPCLink classes.
 
 **C3. Effect of an injected frame on `sdvcam`'s ACK tracking.**
 - W3 (w3/0008, inferred): the stray 0xFF is taken as the ACK for whatever frame `sdvcam` has pending, so that frame is marked delivered
   without a real ACK; advises keeping injected traffic away from moments when `sdvcam` is sending.
 - W5 (w5/0004, inferred): `sdvcam` skips one retransmit and the frame still arrives because the FIFO does not lose data; low risk;
   listed as needs-runtime.
-
+- **Resolved (static mechanism):** both are right. The scanner takes any incoming 0xFF as the ACK for the single in-flight
+  frame (frees it and wakes the writer). That frame was already written once and the FIFO is lossless, so it still arrives.
+  Only the observed effect under injection is untested.
 **C4. Meaning of control bytes 0xFF / 0xF0 / 0xF3 / 0xFC.**
 - W4 (w4/0006, static): sent as single bytes, meaning (ack, heartbeat, ...) "not resolved", listed as needs-runtime.
 - W3 (w3/0008) and W5 (w5/0004), both static: 0xFF ACK, 0xF0 checksum NAK, 0xF3 other NAK, 0xFC unused, with the scanner traced.
   W4's note is not marked as superseded.
+- **Resolved (static):** W3 and W5 are right. `GenerateIPCLinkFrame` (`bts_daemon` 0x8cb80 / `sdvcam` 0x2d2ef8) maps types 1-4
+  to 0xFF / 0xF0 / 0xF3 / 0xFC. The scanner (0x8d41c / 0x2d3794) treats 0xFF as ACK and consumes the other three with no
+  action. A checksum mismatch (parse result -4) gives 0xF0; other parse failures give 0xF3. W4's "not resolved" is superseded.
 
 **C5. Which number means DISCONNECTED.**
 - W3 (w3/0009): `sdvcam` code 31 = `MANAGER_DISCONNECTED` (lambda 0xd2504).
 - W5 (w5/0006): `bts_daemon` event 0x1c DISCONNECTED goes out as status 0x24 (36), only if a CONNECT was pending, and status 0x24 is also
   what CONNECT_FAILED (0x21) sends; status 0x1f (31) is sent after both profiles are down and the ACL is dropped. W3 lists
   `MANAGER_CONNECT_FAILED` among its unnamed codes.
+- **Resolved (static):** both are right, about different events. Status 0x24 (36) is `CONNECT_FAILED`. `onInfo` case 0x1c
+  sends it, logging `IPCBTSLINK_CMD_MANAGER_CONNECT_FAILED`, when a connect was pending; case 0x21 sends it too. The IPC
+  `DISCONNECTED` is status 0x1f (31), handled by `sdvcam` case 0x1f.
 
 **C6. Port of the `sdvcam` RPC server: a later finding confirms an earlier one without a `supersedes` link.**
 - w3/0014 (inferred): 90001 would be cut to 24465 "if `ConnectServerSocket` does the usual `htons`; not checked in libtcrpc".
 - w3/0023 (static): `htons` at 0x16e98, 16-bit `sin_port`, so 24465, gateway only; says 0014 "stays as written".
 - w3/0022 item 2 still reads "24465 if htons truncates", so the three documents carry different confidence. What stays needs-runtime
-  is the live listener and what sets RPC type 1.
+  is the live listener and what sets RPC type 1. (No listener on 24465 live with no phone connected, doc 29 §4.)
+- **Resolved:** not a real conflict. 24465 is settled statically (w3/0023 supersedes w3/0014 and w3/0022 item 2). Only the
+  listener and its trigger remain open.
 
 **C7. Format of the `udev_handler` message: open versus decoded.**
 - W4 (w4/0009): "Message format udev_handler writes to /tmp/event/unix.domain (sdvcam parser not traced)" is needs-runtime.
 - W3 (w3/0006, static): fully decoded (8 bytes, TYPE or ACTION, values). It does not mark W4's item as closed.
+- **Resolved (static):** W3 is right. The format follows from the sender (`udev_handler` 0x10d00) and the `sdvcam` parser
+  (`TryEvent` / `HandleEvent_`), decoded in section 3. W4's item is closed.
 
 **C8. Explanation of the four `SPP_CONNECT id:5` log lines.**
 - W5 (w5/0004, inferred): four `IPCBTSLINK_CMD_SPP_CONNECT id:5` lines within 10 ms are retransmits.
@@ -507,28 +542,28 @@ Both claims are kept; none is chosen. The same list is in `_compiled/conflicts-0
 
 Agreement (not conflicts): FIFO direction (w3/0007, w4/0006, w5/0003 all say commands go to `<path>read`), frame layout and
 checksum, port 90001 to 24465, FIFO modes (0666 for the pipes, 0777 for `/dev/tc-daemon-fifo`), and the command-to-internal-code
-map (W3's decimal 58, 61, 66... equal W5's 0x3a, 0x3d, 0x42...).
+map (W3's decimal 58, 61, 66... equal W5's 0x3a, 0x3d, 0x42...). **Corrected (doc 29 §3):** the live cmd pipes are 0644, not 0666.
 
 ## Needs-runtime checklist
 
 - [ ] Confirm `serviceId` 0x89093FE8 for `service_ITcLinkCmd` from one captured 32-byte header (w3/0012, w3/0022 item 3; suggested route: logging relay started from SD).
 - [ ] Heartbeat interval units and session timeout handling (`StartTimeoutCheck`) in TcRPC (w3/0012).
-- [ ] Map `/proc/net/tcp{,6}` inodes to `/proc/<pid>/fd` to confirm owners of 7000 and 4334 (`tclink`) and 5037 (adbd) (w3/0019, w3/0022 item 1).
-- [ ] What sets `sdvcam` RPC type 1, and whether a listener appears on `<gateway>:24465` (w3/0014, w3/0023, w3/0022 item 2).
+- [x] Map `/proc/net/tcp{,6}` inodes to `/proc/<pid>/fd` to confirm owners of 7000 and 4334 (`tclink`) and 5037 (adbd) (w3/0019, w3/0022 item 1). — **settled live 2026-12-03, doc 29 §4:** confirmed: `tclink` owns TCP 7000 and 4334 (and UDP 3721), `adbd` owns 5037.
+- [ ] What sets `sdvcam` RPC type 1, and whether a listener appears on `<gateway>:24465` (w3/0014, w3/0023, w3/0022 item 2). — partly answered, doc 29 §4: no listener on 24465 (no phone connected); what sets type 1 not tested.
 - [ ] Names of the 13 `sdvcam` IService method tables and the 9 `ITcLinkData` events (`TcLinkCB` struct) (w3/0013, w3/0014).
 - [ ] Names of unnamed BTS events 28-108 and unnamed commands 12-16, 46-82: `logcat -v time -d` after a call, media playback and an SPP session (w3/0009, w3/0022 item 4, w5/0006).
-- [ ] Settle C1: capture an actual DISCONNECT from `sdvcam` and check what `bts_daemon` does with cmd 100 sub-codes 7, 8, 9, 0x0B and with a bare cmd 11 (w4/0011).
-- [ ] Settle C2: confirm whether events arrive as cmd byte N or as cmd 0x64 plus status byte N (w3/0009, w5/0006).
-- [ ] Effect of an injected frame's stray ACK on `sdvcam`; watch `logcat` for `rewrite_count` (w3/0008, w5/0004, w3/0022 item 6).
+- [x] Settle C1: capture an actual DISCONNECT from `sdvcam` and check what `bts_daemon` does with cmd 100 sub-codes 7, 8, 9, 0x0B and with a bare cmd 11 (w4/0011). — **settled 2026-12-03:** the dispatch layer 0x3d94c unwraps cmd 100 (static), and the live DISCONNECT takes effect (doc 29 §11.4).
+- [x] Settle C2: confirm whether events arrive as cmd byte N or as cmd 0x64 plus status byte N (w3/0009, w5/0006). — **settled 2026-12-03 (static):** cmd 0x64 plus status on the wire, unwrapped to N before the switch.
+- [ ] Effect of an injected frame's stray ACK on `sdvcam`; watch `logcat` for `rewrite_count` (w3/0008, w5/0004, w3/0022 item 6). — partly answered, doc 29 §11.5: no `rewrite_count` or `checksum` lines in one buffer without injection; injection not tested.
 - [ ] Whether `sdvcam` re-sends CONNECT after a CONNECT to a different phone drops the current link (w5/0005).
 - [ ] Source of the four `SPP_CONNECT id:5` log lines within 10 ms (w5/0004).
-- [ ] `ls -l /tmp/event` on the live unit: confirm the cmd FIFOs are mode 0666 and that `...domainread` / `...domainwrite` roles match section 4 (w5/0003).
-- [ ] Confirm the READY gating: does `bts_daemon` hold commands until cmd 1 arrives (`Command size:` log after READY), and does anything else open the gate (w5/0005, 0x1afc0, 0x1cf34).
+- [ ] `ls -l /tmp/event` on the live unit: confirm the cmd FIFOs are mode 0666 and that `...domainread` / `...domainwrite` roles match section 4 (w5/0003). — partly answered, doc 29 §3: mode is 0644, not 0666 (corrected); both FIFOs held open by both daemons, fd access modes not read.
+- [x] Confirm the READY gating: does `bts_daemon` hold commands until cmd 1 arrives (`Command size:` log after READY), and does anything else open the gate (w5/0005, 0x1afc0, 0x1cf34). — **settled live 2026-12-03, doc 29 §11.2:** confirmed, `Command size:N` after READY and SYNC_COMMAND_PROCESS (3 times, N = 4, 3, 3); other gate openers not tested.
 - [ ] Settle C11/C12: log which internal ids the wrappers post for cmds 12, 64, 73, 91 and 92 (w3/0009, w5/0005).
 - [ ] Whether a length field larger than the data actually written crashes or stalls `bts_daemon` (`ParseIPCLinkFrame` 0x8cd08 does not check it; w5/0004). Do not test on a unit whose Bluetooth you cannot restore.
 - [ ] Meaning of control byte 0xFC and whether anything produces it (w3/0008, w4/0006).
 - [ ] Flow audio: meaning of the type byte, PCM format (rate, channels, SCO or mSBC) during a real call, and whether stock settings ever select cross mode (w3/0011, w3/0022 item 5).
-- [ ] Which hot-plug helper wins at boot (`/proc/sys/kernel/hotplug` after boot), whether udisk, hdmi, cvbs, usb2host and ts messages ever matter, and whether the `vin-hotplug` rule sends anything (w3/0006, w3/0022 item 9).
+- [ ] Which hot-plug helper wins at boot (`/proc/sys/kernel/hotplug` after boot), whether udisk, hdmi, cvbs, usb2host and ts messages ever matter, and whether the `vin-hotplug` rule sends anything (w3/0006, w3/0022 item 9). — partly answered, doc 29 §6: `/proc/sys/kernel/hotplug` is empty after boot (no kernel helper); the rest not checked.
 - [ ] Test the 0777 `/dev/tc-daemon-fifo` argument injection on the live unit before relying on it (w3/0005; static finding, not yet run).
 
 Out of area, carried in w3/0022 and not listed here: `tca` otadata write, `tc_daemon reboot` behaviour.

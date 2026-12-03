@@ -61,7 +61,8 @@ Notes:
   is at `RFCOMM_EVENT_CAN_SEND_NOW` (function 0x1cf34) (static).
 - During wireless CarPlay setup those buffers are iAP2 frames. They include the accessory identification and
   authentication exchange and the Wi-Fi information message that carries the **AP SSID and passphrase**
-  (static for the logging, inferred for which frame carries what).
+  (static for the logging, inferred for which frame carries what). (Full SPP_WRITE payloads seen live in the log
+  buffer, including iAP2 frames and the MFi certificate, doc 29 §11.3.)
 - The reporting worker confirmed these frames exist in a private on-unit capture. Nothing from it is
   reproduced here.
 - A second worker independently reports that the live boot capture holds the hotspot credentials in hex, together with
@@ -158,6 +159,8 @@ None between the findings in this area. Doc-level corrections are in section 7. 
 - [ ] Confirm the HCI dump flag is read only at `bts_daemon` start (create the file, restart the daemon, and compare with creating it while running) (w5/0008, inferred).
 - [ ] Verify a saved logcat from a wireless CarPlay session contains the iAP2 Wi-Fi information frame, and
       that `copy_system_log.sh` and `tc_debug_entry.sh` output carry the same payloads (w5 0009, inferred).
+      — partly answered, doc 29 §11.3: the live buffer holds full SPP_WRITE payloads (iAP2 link packets, MFi
+      certificate); the Wi-Fi information frame was not identified and the TF-card copies were not checked.
 - [ ] Determine semantics of `/etc/disable_watchdog` (present = feeding stopped?) on a bench unit with
       recovery to hand (w6 0007).
 - [x] ~~Determine semantics of `/etc/flag_watchdog`~~: present = hardware watchdog off (settled statically 2026-12-03, see the table above and doc 23 conflict 3) (w6 0007).

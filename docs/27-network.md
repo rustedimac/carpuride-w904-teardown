@@ -13,7 +13,7 @@ Confidence tags: **static** (read directly from the image), **inferred** (reason
 
 | Claim | Confidence | Evidence |
 | --- | --- | --- |
-| `SoftApController::EnableSoftApStoneCfg` writes `/var/run/hostapd/hostapd.conf` (tmpfs) from one format string: ssid, `interface=wlan0`, `ctrl_interface=/var/run/hostapd`, channel, `auth_algs=3`, `wpa=2`, passphrase, `driver=nl80211`, `ieee80211n=1`, `hw_mode=a` (5 GHz), `max_num_sta`, `venue_type=1`, then one free-form `%s` line from the caller's struct (+0x68). AirPlay mode passes a `vendor_elements=` line there. | static | `EnableSoftApStoneCfg` 0xe5944; string `/var/run/hostapd/hostapd.conf` at +0x4094f4 |
+| `SoftApController::EnableSoftApStoneCfg` writes `/var/run/hostapd/hostapd.conf` (tmpfs) from one format string: ssid, `interface=wlan0`, `ctrl_interface=/var/run/hostapd`, channel, `auth_algs=3`, `wpa=2`, passphrase, `driver=nl80211`, `ieee80211n=1`, `hw_mode=a` (5 GHz), `max_num_sta`, `venue_type=1`, then one free-form `%s` line from the caller's struct (+0x68). AirPlay mode passes a `vendor_elements=` line there. | static. **Note (doc 29 §8):** the live file has more keys than this list (e.g. `wpa_key_mgmt`, `rsn_pairwise`, `ignore_broadcast_ssid`, 802.11u interworking keys). | `EnableSoftApStoneCfg` 0xe5944; string `/var/run/hostapd/hostapd.conf` at +0x4094f4 |
 | The file is written **only if it does not already exist** (`access(...) != 0`); an existing file is used as-is. | static | 0xe5944 |
 | `wifi_ap_start_with_stone_cfg` sets FD_CLOEXEC on all fds, runs `/usr/sbin/hostapd -B /var/run/hostapd/hostapd.conf &` via `system()`, then waits up to 50 x 200 ms for the control socket `/var/run/hostapd/wlan0`. | static | 0x1fab08 (`wifi_ap.c`); string `/usr/sbin/hostapd -B %s &` +0x455845 |
 | `sdvcam` is the sole owner of the Wi-Fi AP stack: it loads the driver via `etc/firmware/{ap,sta,p2p}_ctrl.sh`, then itself `system()`-execs `hostapd` and `udhcpd` with a config path it chooses per mode (`/usr/sbin/udhcpd %s` +0x40a83c). `hostapd`/`udhcpd` read no config sdvcam does not pass explicitly. | static | strings listed; driver side is outside this doc |
@@ -113,7 +113,7 @@ sideload-only. (static; absence-of-evidence, strings only)
 control/status API for a companion app on the unit's own AP, not an outbound client. Whether it binds a port
 in the stock config is unknown: the existing diag TCP capture shows only 7000/4334/5037/5555/5353, so it is
 probably disabled or conditional. Bound port/path not found in strings. (inferred; port needs-runtime or
-needs-disassembly)
+needs-disassembly) (Live, no phone connected: no HTTP listener on any web port, doc 29 §4.)
 
 ## 4. Corrections to docs 01–18
 
@@ -140,10 +140,10 @@ needs-disassembly)
 
 ## Needs-runtime checklist
 
-- [ ] Read the live `/var/run/hostapd/hostapd.conf` to confirm which value feeds `wpa_passphrase` for each mode (do not copy the value out).
+- [ ] Read the live `/var/run/hostapd/hostapd.conf` to confirm which value feeds `wpa_passphrase` for each mode (do not copy the value out). — partly answered, doc 29 §8: file read for the current hotspot mode (keys and non-secret values recorded); the passphrase value was not read or compared.
 - [ ] Find the code path that selects `airplay_eve_udhcpd.conf` (192.168.8.x) over `airplay_udhcpd.conf` (192.168.10.x).
 - [ ] Confirm whether `/etc/dnsmasq.conf` is truly unreachable (for example a build variant that ships a `dnsmasq` binary).
 - [ ] Capture mDNS from another device on your own unit's AP and see which of `_airport`, `_http`, `_mfi-config`, `_hap` are actually registered.
-- [ ] Check with `netstat`/`ss` while `sdvcam` runs whether `EyeseeLinux::HttpServer` binds a port in the stock config, and which.
+- [x] Check with `netstat`/`ss` while `sdvcam` runs whether `EyeseeLinux::HttpServer` binds a port in the stock config, and which. — **settled live 2026-12-03, doc 29 §4:** it binds no port; nothing listens on 80, 8080 or any other web port (no phone connected).
 - [ ] Test the pre-created `/var/run/hostapd/hostapd.conf` (deny list) hook on a spare boot cycle without dropping an active CarPlay session.
-- [ ] Settle conflicts 1 and 2 above (config source for hostapd; which mode owns 192.168.43.x).
+- [ ] Settle conflicts 1 and 2 above (config source for hostapd; which mode owns 192.168.43.x). — partly answered, doc 29 §8: the running file is 5 GHz channel 36, not a verbatim copy of the 2.4 GHz template; `wlan0` 192.168.43.1/24 with `udhcpd /etc/udhcpd.conf`; mode ownership not decided.
