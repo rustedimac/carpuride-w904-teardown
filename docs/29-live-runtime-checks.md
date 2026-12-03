@@ -609,14 +609,16 @@ pairing records) stay unpublished.
 | Hotspot WPA2 passphrase (CarPlay, AirPlay, EVELink modes) | `12345678` | literal in `sdvcam` `CastPresenter::SwitchNet` (0x6e6d0, string at file offset 0x459591), written to `/var/run/hostapd/hostapd.conf` by `SoftApController::EnableSoftApStoneCfg` (0xe5944) | Assigned on every soft-AP path; only the SSID comes from settings. Not user-changeable. Live config matches. |
 | RTSP-mode hotspot passphrase | `12345678` | `wifiap_rtsp_pwd` default in `/usr/share/minigui/res/data/setting.lua`; copied to `/data/setting.lua` | Unchanged on the test unit. |
 | Stale hostapd template passphrase | `88888888` | `/etc/hostapd.conf` (squashfs) | Not used at run time (the live file is generated), but ships in every image. |
-| Root password hash, `/etc/passwd` | `$1$xvD2MFQL$mJLupzaSgmoFwggj1q6HC1` (MD5-crypt) | squashfs, same live | Guards `/bin/login` on the serial console (`ttyS0::respawn:/sbin/getty -n -L ttyS0 115200`). Not cracked: common defaults (empty, `root`, `admin`, `12345678`, `88888888`, `allwinner`, `tina` and others) do not match. |
-| Root password hash, `/etc/shadow` | `91rMiZzGliXHM` (DES-crypt, at most 8 significant characters) | squashfs, same live | busybox uses the `/etc/passwd` hash when that field is not `x`, so this one is probably unused [inferred]. |
+| **Root password, `/etc/passwd`** | **`te232`** (hash `$1$xvD2MFQL$mJLupzaSgmoFwggj1q6HC1`, MD5-crypt) | squashfs, same live | Guards `/bin/login` on the serial console (`ttyS0::respawn:/sbin/getty -n -L ttyS0 115200`). Cracked offline in seconds (hashcat, `rockyou` + `best66` rules, one GPU) and verified with `openssl passwd -1`. |
+| **Root password, `/etc/shadow`** | **`tina`** (hash `91rMiZzGliXHM`, DES-crypt) | squashfs, same live | Allwinner's Tina Linux SDK default. busybox uses the `/etc/passwd` hash when that field is not `x`, so this one is probably unused [inferred]; `te232` is the effective console password. |
 
 Impact:
 
 - **Anyone in Wi-Fi range can join the hotspot** with the default passphrase. The SSID is broadcast and its prefix is
   fixed per mode (`CarLink-`, `Airplay-`, `EveLink-`, `Carpuride_wifi-` plus a per-unit suffix). A client on the
   hotspot reaches every listener in §4/§16.3, including AirPlay on TCP 7000.
+- **The root console password is `te232`.** With the UART pins (doc 03), anyone gets a root shell on a stock unit
+  without FEL or flash access.
 - In the stock image no adbd is running (the adb on this unit is an owner-added overlay hook), so joining the hotspot
   does not by itself give a shell. It does expose the CarPlay/AirPlay surface and the phone's session traffic
   endpoints to anyone nearby.
@@ -624,3 +626,61 @@ Impact:
   `/etc/flag_tclink_log`, logged in plaintext by `tclink` (§17.4).
 - No hard-coded API keys or tokens were found in `sdvcam`, `tclink`, `bts_daemon`, `tc_daemon` or `libtclink.so`
   (string search for key/secret/token/password patterns).
+
+## 20. Software FEL entry and power-on reason [live]
+
+Same day, bench unit, owner present. No SD card, button or UART was used.
+
+### 20.1 `reboot efex` does not work on this build
+
+The stock busybox has Allwinner's patch (`reboot efex|recovery|bootloader|uboot|…`). Live output:
+
+```
+write misc: efex
+write rtc: efex
+E:can not access /sys/devices/platform/soc/rtc/flag
+```
+
+There is no `misc` partition (the 7 mtd partitions are listed in §17.2) and no RTC `flag` sysfs node, so both writes
+fail. The command still returns 0 and the unit then **reboots normally** (after a delay of about 10 s). This answers
+doc 20's "misc-partition efex path": it is inactive.
+
+### 20.2 boot0's FEL flag, and entering FEL from Linux
+
+- boot0 (backup, Thumb-2, base 0x20000), around 0x23b60: `0x23d18` reads **`0x07000108`** and logs any non-zero
+  register in `0x07000100–0x07000114`. These are the R_PRCM general-purpose registers, which survive a warm reset.
+  - Value **`0x5AA5A55A`**: boot0 clears the register (`0x23d48`), prints "eraly jump fel" and enters FEL.
+  - Value **`0x5AA55AA5`**: crash-dump mode (not tested).
+- `/dev/mem` refuses `read()`/`write()` on that address (`Bad address`), but **`mmap()` works**. busybox has no
+  `devmem`, so a 21 KB static `devmem` (armv7, musl; built with `zig cc`) was pushed to `/tmp` (tmpfs).
+- Before the write, all six registers were 0 except `0x0700010c = 0x0000b016`, which is rewritten at every boot,
+  including after a power loss.
+- Sequence: `devmem 0x07000108 0x5aa5a55a` (readback OK), then a plain `reboot`. **About 12 s later the BootROM FEL
+  device was on USB**: `sunxi-fel version` gives `AWUSBFEX soc=00001816(V536)` (the SID it also prints is per-unit
+  and not recorded). `sunxi-fel wdreset` then rebooted it straight back into Linux (28 s). boot0 had cleared the flag,
+  so there was no FEL loop.
+- **Impact:** any root process can put the unit into FEL without physical access to a button or SD card. A USB host
+  attached at that point can then read or write the whole SPI flash with `sunxi-fel` (doc 02), so a software
+  compromise can become a persistent re-flash. Root is easy to get on a stock unit (§19: default console password).
+
+### 20.3 Telling a power loss from a warm reboot
+
+| Witness | Warm / watchdog reboot | After a 30 s power loss |
+|---|---|---|
+| `/sys/class/watchdog/watchdog0/bootstatus` | 0 | 0 |
+| **`/sys/devices/platform/soc/pmu0/poweron_reason`** | **0x00** | **0x04** |
+| **AXP2101 register 0x20** (power-on status) | **0x0** | **0x4**: bit 2, VBUS inserted (AXP2101 datasheet; inferred) |
+| AXP2101 register 0x21 (power-off status) | 0x0 | 0x0 (power simply vanished; no off-reason latched) |
+| `ParkMonitor* powerOn status` (dmesg) | 0 | 0 |
+| R_PRCM GPR `0x0700010c` | 0xb016 | 0xb016 (rewritten every boot) |
+| System clock | correct | **correct**: `rtc0` is an external PCF8563 (i2c-2, 0x51) that kept time with no power, so it has a backup supply |
+| `otadata` (§17.2) | unchanged | unchanged |
+
+So `poweron_reason` (the AXP2101 PMIC's power-on status) is the only reliable cold-start marker, and nothing records
+why power went away. This fits a unit that is designed to lose power when the car stops.
+
+**AXP register interface:** the kernel's `axp_regs_store` (Thumb-2, kernel 0xc01fced8) parses
+`"<hex address> <decimal count>"`. An address of 0xff or below only selects registers for `cat axp_regs`; a value
+above 0xff is treated as a **register write** (`addr = v >> 16`, two data bytes). A safe read is
+`printf "20 2" > /sys/class/axp/axp_regs; cat /sys/class/axp/axp_regs`. Any other input fails with `EINVAL` and
+`axp_regs_store: 146` in dmesg.
