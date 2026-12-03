@@ -80,7 +80,7 @@ Taken from `/proc/net/tcp`, `/proc/net/tcp6` and `/proc/net/udp`, with each sock
 | 5037, 5555 | TCP | `adbd` | from the owner's overlay hooks, not stock | [live] |
 | 4334 | TCP | `tclink` | | [live] |
 | 7000 | TCP (IPv4 and IPv6) | `tclink` | | [live] |
-| 3721 | UDP | `tclink` | Apple CoreUtils DebugIPC agent (multicast 232.5.15.73), bound to all interfaces; see §15.2 | [live] |
+| 3721 | UDP | `tclink` | Apple CoreUtils DebugIPC agent (multicast 232.5.15.73); bound to all interfaces but accepts loopback only, see §15.2 | [live] |
 | 5353, plus one ephemeral port | UDP | `mdnsd` | | [live] |
 | 67 | UDP | `udhcpd` | DHCP server | [live] |
 | two ephemeral ports | UDP (connected) | not identified | | [live] |
@@ -354,9 +354,7 @@ Everything below needs the unit changed in some way, so it was out of scope for 
   `[fel_key]` (doc 20 checklist).
 
 **An active CarPlay session (or call, or media playback).**
-- Confirming live that `tclink` opens `/dev/i2c-2` (statically settled, §15.1).
-- What the DebugIPC agent on UDP 3721 answers, and whether it needs authentication (§15.2; needs a probe packet).
-- Listeners with a phone connected, including 24465 and any HTTP port (doc 26, doc 27).
+- Catching the exact pid that opens `/dev/i2c-2` (the burst on i2c-2/0x10 at session setup is in §16.1).
 - Whether the Wi-Fi information frame appears in the SPP_WRITE log (doc 28); the source of the repeated
   `SPP_CONNECT id:5` lines (doc 26 C8).
 - Flow audio format during a call (doc 26); mDNS service registrations seen from another station (doc 27).
@@ -405,11 +403,21 @@ tclink process (DT_NEEDED: libtccp, libAirPlay, libCoreUtils, ...)
 - The agent belongs to CoreUtils' **DebugIPC** (`DebugIPC_EnsureInitialized`, `DebugIPC_Perform*`,
   `DebugIPC_LogControl`, all built on `IPCAgent_Create` / `SetMessageHandler` / `Perform`). `libAirPlay.so` imports
   `DebugIPC_EnsureInitialized` and `LogControl`, which is how it ends up running inside `tclink`.
-- Live (section 4), the socket is bound to **0.0.0.0:3721**, so it is reachable from any client on the unit's hotspot,
-  not only from loopback.
-- In Apple's CoreUtils, DebugIPC is the remote channel for debug tooling: log-level control and state ("show") queries.
-  What this build answers, and whether it accepts requests without authentication, was **not tested**. A probe would
-  mean sending packets to the service. That is an interaction, not a passive read, so it is left as an open item.
+- Live (section 4), the socket is bound to **0.0.0.0:3721**. **It is nevertheless local-only** (corrected the same day
+  from the `libCoreUtils` decompile; an earlier version of this section said hotspot clients could reach it):
+  - `_IPCAgent_Start` enables `IP_PKTINFO` (`SocketSetPacketReceiveInterface`), looks up the loopback interface
+    (`GetLoopbackInterfaceInfo`), and sets the multicast interface, multicast loop and group membership on loopback.
+  - `_IPCAgent_ReadHandler` (0x63ec8, `DebugIPCUtils.c` line 0x166) drops every datagram whose receive interface is not
+    `agent->loopbackIfIndex`. That check comes before the signature check (`kIPCSignature`) and before any parsing.
+  - A datagram from a hotspot client arrives on `wlan0` and is discarded. No packet was sent to test this: a remote
+    probe would be dropped silently and so would prove nothing.
+- What it does for local callers: the request handler (0x647f0, not a Ghidra function) reads a CF dictionary with a
+  string opcode. Built-in branches call `LogControlCF` (change the log configuration) and `LogShow` (read it); other
+  opcodes go to the handler that `libAirPlay` registered. This build's log code supports file outputs
+  (`output`/`file`/`path`/`roll`), so a **local** process could redirect `tclink`'s logs. Every process on the unit
+  already runs as root, so this adds no privilege.
+- Source: the assert strings name Apple's AccessorySDK `Support/DebugIPCUtils.c`, from the vendor's
+  "CarplayR14G17" SDK tree.
 
 ### 15.3 Bluetooth address bytes 0-1 [static, partly]
 
@@ -422,3 +430,40 @@ tclink process (DT_NEEDED: libtccp, libAirPlay, libCoreUtils, ...)
 - No write to bytes 0-1 was found in the constructor or the setter, yet they are non-zero live (section 9). Their
   origin (left-over object memory, the chipset command, or controller behaviour) is **not traced**. On this unit the
   role flag was non-zero, since bytes 2-5 matched the serial without the +1.
+
+## 16. Checks during a wireless CarPlay session (same day, read-only)
+
+The owner's phone was connected over **wireless CarPlay** (it joined the hotspot; no USB device was present).
+
+### 16.1 MFi traffic on i2c-2 [live]
+
+- Sampling `tclink`'s open files 200 times during the session found no `/dev/i2c-*`. The bus is opened only briefly.
+- The kernel log shows a burst of **143 `incomplete xfer (status: 0x20, dev addr: 0x10)` lines on `[i2c2]`**, from 4395.96 s
+  to 4401.66 s of uptime. In order: the phone finished the WPA2 handshake at 4393.4 s; the new `tclink` (restarted for
+  the session) started at 4396.6 s per `/proc/<pid>/stat`; the video engine started at 4402.2 s (`cedar_ve`).
+- So the MFi chip is on **i2c-2 at 0x10**, as doc 21 section 9 inferred, and it is accessed at session setup. The 0x20
+  NACK retries fit an MFi coprocessor waking up. The burst starts 0.66 s before the recorded `tclink` start time, so
+  the timing supports §15.1 but does not prove which pid issued the first transfers.
+
+### 16.2 `bts_daemon` is killed for CarPlay [live]
+
+- During the session `bts_daemon` was not running.
+- The log shows the sequence doc 22 describes: `sdvcam` sends `START-TCLINKAPP`, then `BtsLinkClient::Stop`, then
+  `tc_daemon` `onStopIpcBtsApp` runs `ps | grep "/usr/bin/bts_daemon is_sink=1" | ... | xargs kill -9`.
+- `bts_daemon` is started again later (`main.cpp main: bts_daemon start`). This explains the changing `bts_daemon` pids
+  in section 11.
+
+### 16.3 Sockets with a phone connected [live]
+
+| Port | Proto | Bind | Owner | Note |
+|---|---|---|---|---|
+| 7000 | TCP | all (v4 and v6) | `tclink` | AirPlay control; one connection established from the phone |
+| 4334 | TCP | 192.168.43.1 (hotspot address) | `tclink` | cast port (doc 26) |
+| two ephemeral ports | TCP, outbound | | `tclink` | connections to the phone; likely the session streams [inferred] |
+| 38302 | UDP | all | `tclink` | new during the session; probably timing/audio [inferred] |
+| 3721 | UDP | all (loopback-only in code) | `tclink` | DebugIPC, §15.2 |
+| 5353 + ephemeral | UDP (v4 and v6) | all | `mdnsd` | |
+| 67 | UDP | all | `udhcpd` | |
+| 5037, 5555 | TCP | all | `adbd` | overlay hook, not stock |
+
+Still nothing on 24465 and no HTTP server, with a phone connected too.
