@@ -30,12 +30,20 @@ BOOT_REASON=$(cat /tmp/btswitch.bootreason 2>/dev/null)
 
 is_addr() { case "$1" in ??:??:??:??:??:??) case "$1" in *[!0-9A-Fa-f:]*) return 1 ;; esac; return 0 ;; esac; return 1; }
 
-# "AA:BB:CC:DD:EE:FF" or a tail like "EE:FF" (looked up in the paired list).
+# "AA:BB:CC:DD:EE:FF" or a tail like "EE:FF". Both are checked against the paired
+# list and must match exactly one paired phone; prints that phone's address as
+# saved there. Anything else prints nothing: a target missing from the paired
+# list can get its pairing removed on the next switch (doc 23 §3).
 resolve() {
-  if is_addr "$1"; then echo "$1"; return; fi
-  case "$1" in ??:??) ;; *) return ;; esac
+  case "$1" in ??:??|??:??:??:??:??:??) ;; *) return ;; esac
   case "$1" in *[!0-9A-Fa-f:]*) return ;; esac
-  grep -E "device[0-9]+_mac" $LIST | grep -i "$1\"" | sed -E 's/.*"([0-9A-Fa-f:]{17})".*/\1/'
+  # awk, not sort/grep -c: the unit's busybox has no sort. A phone listed twice
+  # (any case) counts once; the match is on the end, so a tail or the full address.
+  sed -n -E 's/.*device[0-9]+_mac.*"([0-9A-Fa-f:]{17})".*/\1/p' $LIST 2>/dev/null |
+    awk -v k="$1" 'BEGIN { k = toupper(k) }
+      { u = toupper($0) }
+      substr(u, length(u) - length(k) + 1) == k && !seen[u]++ { n++; r = $0 }
+      END { if (n == 1) print r }'
 }
 
 # SD-card config is PARSED, never sourced: this runs as root and anyone can
