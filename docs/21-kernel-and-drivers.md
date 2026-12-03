@@ -701,7 +701,7 @@ Original claims, for the record:
 - [ ] Validate reading the UI layer framebuffer from DRAM via `/dev/mem` plus `MEM_GETADR` (section 7)
 - [ ] Whether `sdvcam` uses G2D per frame (section 4)
 - [ ] `/proc/net/rtl8733bs/wlan0/*` exact paths for RSSI / PHY rate (section 11) — partly answered, doc 29 §8: entries include `rx_signal`, `linked_info_dump`, `sta_tp_info`, `trx_info`, `rate_ctl`; contents not read.
-- [ ] Confirm the MFi chip on i2c-2 `0x10` via `ls -l /proc/<tclink>/fd` or the `tclink_setMfiInfo` arguments (section 9) — partly answered, doc 29 §10 and §15.1: no process holds `/dev/i2c-*` without a phone session; statically the I/O is in `tclink` (`libCoreUtils`), the CIT test uses i2c-2, and the address is 0x10/0x11; the live fd during a session is still open.
+- [ ] Confirm the MFi chip on i2c-2 `0x10` via `ls -l /proc/<tclink>/fd` or the `tclink_setMfiInfo` arguments (section 9) — partly answered, doc 29 §10 and §15.1: no process holds `/dev/i2c-*` without a phone session; statically the I/O is in `tclink` (`libCoreUtils`), the CIT test uses i2c-2, and the address is 0x10/0x11; live during a wireless CarPlay session (doc 29 §16.1) i2c-2 address 0x10 gets a 143-line NACK/retry burst at session setup, alongside the `tclink` restart. The bus is on i2c-2 at 0x10; only the exact pid is uncaught.
 - [ ] Correlate `sdvcam` call sites with GT9xx ioctls 0xC0046700/01/03/06-08 and DA380 ioctl pairing (section 6)
 - [ ] Which `soc_info` command `sdvcam` issues and what consumes the chip ID (section 7)
 - [ ] Userspace consumer of the `iap` gadget function, and whether stock firmware ever enables device-mode iAP (section 8) — partly answered, doc 29 §5: `/dev/ly_iap` does not exist on the running unit.
