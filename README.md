@@ -68,6 +68,7 @@ docs/
   26-ipc-protocols.md           IPC protocols between the daemons
   27-network.md                 network: SoftAP, DHCP modes, mDNS, URL inventory
   28-hidden-debug-features.md   hidden and debug switches
+  29-live-runtime-checks.md     live read-only runtime checks (2026-12-03)
 scripts/
   find_partitions.py            parse the sunxi (softw411) partition table from a dump
   decode_squashfs_superblock.py decode the vendor-reordered SquashFS header

@@ -1,0 +1,363 @@
+# 29 — Live runtime checks (read-only, 2026-12-03)
+
+Docs [19](19-flash-map.md) to [28](28-hidden-debug-features.md) are mostly static and each ends with a needs-runtime
+checklist. This doc records one round of **read-only** checks on the live unit (stock firmware plus the owner's overlay
+adb hooks, root shell over adb as in [11](11-adb-over-wifi.md) and [16](16-live-unit-adb-findings.md)), and maps the
+results back onto those checklists. Nothing was written to the unit: no flag files, no daemon restarts, no re-pairing,
+no injected IPC frames. The checks were `ls -l` of device nodes and runtime files, reads of `/proc` and `/sys`, the
+`/proc/<pid>/fd` links of the running daemons, `/proc/net/{tcp,tcp6,udp}`, and the unit's logcat ring buffer for the
+current boot.
+
+Evidence labels: **[live]** seen directly on the unit; **[live, inferred]** reasoned from a live observation but not
+seen directly; **[absence]** something looked for and not found in one sample (a single state of the unit or a single
+log buffer), which is weaker than proof that it never happens.
+
+No MAC or Bluetooth address bytes, SSID, passphrase, Bluetooth name suffix, phone name or serial number appear here.
+Placeholders such as `XX:XX:XX:XX:XX:XX` and `<phone name>` stand in for them.
+
+## 1. Processes and mounts
+
+**Processes of interest [live].** `sdvcam`, `bts_daemon`, `tclink`, `mdnsd`, `hostapd`, `udhcpd` and `adbd` were
+running. `adbd` comes from the owner's overlay hooks, not from the stock image (doc [20](20-boot-chain.md) section 9).
+
+**Mounts [live].**
+
+| Mount point | Type | Role |
+|---|---|---|
+| `/squashfs` | squashfs | read-only base rootfs |
+| `/overlay` | jffs2 | writable layer (the `overlay` MBR partition) |
+| `/` | overlay | overlayfs of the two above |
+| `/tmp`, `/run` | tmpfs | RAM |
+| `/mnt/extsd` | vfat | SD card |
+
+This matches the `/etc/preinit` overlay build in doc 20 section 9 step 4 (JFFS2 mounted, no tmpfs fallback in use).
+
+## 2. Watchdog
+
+| Item | Value | Tag |
+|---|---|---|
+| `/sys/class/watchdog/watchdog0/timeout` | 10 | [live] |
+| `state` | active | [live] |
+| `status` | 0x8000 (not decoded here) | [live] |
+| `bootstatus` | 0 | [live] |
+| `timeleft` | **no such attribute** | [live] |
+| Holder of `/dev/watchdog` | `sdvcam`, and no other process | [live] |
+
+- The 10 s timeout matches doc [23](23-sdvcam.md) (sdvcam's `WatchDogThread` sets 10 s) and doc
+  [21](21-kernel-and-drivers.md) conflict X3 (16 s at kernel probe, 10 s once sdvcam runs).
+- No `/etc/flag_watchdog` or `/etc/flag_system_log` exists (section 7), so `sdvcam` should be arming the watchdog
+  (doc 23 "The watchdog is optional"), and it does hold `/dev/watchdog`. [live, inferred]
+- Doc 21 section 5 lists `timeleft` among the sysfs attributes (from kernel strings). It is not present on the live
+  unit. See the corrections table.
+- **Still open:** whether the kernel feeds the watchdog before `sdvcam` opens it (doc 20 section 9 step 6). One look at
+  the running state cannot answer that.
+
+## 3. IPC endpoints in `/tmp/event`
+
+| Path | Kind and mode | Owner | Held open by | Tag |
+|---|---|---|---|---|
+| `/tmp/event/btssinklink_cmd.domainread` | named pipe, `prw-r--r--` (**0644**) | root:root | `bts_daemon` and `sdvcam` | [live] |
+| `/tmp/event/btssinklink_cmd.domainwrite` | named pipe, `prw-r--r--` (**0644**) | root:root | `bts_daemon` and `sdvcam` | [live] |
+| `/tmp/event/unix.domain` | socket, `srwxr-xr-x` | | | [live] |
+
+- Doc [26](26-ipc-protocols.md) section 4 (and its "Agreement" note), and doc [24](24-bts-daemon.md) section 8, give
+  the cmd FIFOs as **mode 0666**. Live they are **0644**. That is what `mkfifo(…, 0666)` gives under a umask of 022,
+  so the static reading of the call is fine, but the statement about the resulting mode is not. Only root can open
+  them for writing. On this unit the daemons run as root, so a root shell can still write frames into
+  `…domainread`; an unprivileged process cannot. [live]
+- Both FIFOs are held open by both daemons, which fits the service/client pairing in doc 26 section 4. The access mode
+  of each fd (which end reads, which writes) was not read, so the direction table there is consistent with, not
+  confirmed by, this check. [live]
+- `/tmp/event/unix.domain` is a socket, as doc 26 section 3 says (the `udev_handler` to `sdvcam` channel). [live]
+
+## 4. Network listeners
+
+Taken from `/proc/net/tcp`, `/proc/net/tcp6` and `/proc/net/udp`, with each socket inode matched against the
+`/proc/<pid>/fd` links. No phone was connected at the time.
+
+| Port | Proto | Process | Note | Tag |
+|---|---|---|---|---|
+| 5037, 5555 | TCP | `adbd` | from the owner's overlay hooks, not stock | [live] |
+| 4334 | TCP | `tclink` | | [live] |
+| 7000 | TCP (IPv4 and IPv6) | `tclink` | | [live] |
+| 3721 | UDP | `tclink` | not named in docs 26/27; purpose not identified | [live] |
+| 5353, plus one ephemeral port | UDP | `mdnsd` | | [live] |
+| 67 | UDP | `udhcpd` | DHCP server | [live] |
+| two ephemeral ports | UDP (connected) | not identified | | [live] |
+
+- Port ownership in doc 26 section 1 was inferred from literals (`tclink` for 7000 and 4334, `adbd` for 5037). The
+  inode match confirms it.
+- **Nothing listens on TCP 24465.** The `sdvcam` TcRPC server of doc 26 section 10 (port literal 90001, truncated to
+  24465) is not running in this state. What sets RPC type 1 (doc 23 code `232323`, "Wireless Debug") was not tested.
+  [live; absence]
+- **No HTTP server.** Nothing listens on 80, 8080 or any other web port, so the embedded `EyeseeLinux::HttpServer`
+  (doc [27](27-network.md) section 3) and the civetweb server noted in doc 18 section 4 do not bind a port in the stock
+  configuration with no phone connected. [live; absence]
+- These results are for the no-phone state only. A recheck during an active CarPlay session is still open.
+
+## 5. Device nodes and LED class devices
+
+| Node | Result | Tag |
+|---|---|---|
+| `/dev/transform` | **does not exist** | [live] |
+| `/dev/googlevp9_dev` | **does not exist** | [live] |
+| `/dev/ly_iap` | **does not exist** | [live] |
+| `/dev/ts` | char device, major 10 (the misc-device major), minor 53, `crw-------` | [live] |
+
+`/sys/class/leds` holds `ahd_pwr_en`, `aux_en`, `bt_en`, `spk_en`, `vcc_sec2_en` and `wlan_en` [live]. There is no
+`bt_sink_en` or `bt_source_en`.
+
+- `/dev/transform` and `/dev/googlevp9_dev` absent: confirms doc 21 section 4 (no kernel driver creates them) and its
+  correction C4 of doc 18 section 2. Since the nodes do not exist, `sdvcam` cannot hold either open.
+- `/dev/ts` exists with the misc major, which fits doc 21 section 6 ("misc `ts`").
+- `bt_sink_en` / `bt_source_en` absent: confirms doc 21 section 12 item 4 and its correction C5 of doc 18 section 4.
+- `/dev/ly_iap` absent: doc 21 section 8 gives `ly_iap` as the probable misc name of the `iap` gadget function
+  (inferred). No such node exists on the running unit, so the name stays unconfirmed. Whether a node appears once the
+  gadget function is instantiated was not tested.
+
+## 6. Hotplug helper
+
+`/proc/sys/kernel/hotplug` is **empty** [live]: no kernel usermode hotplug helper is registered, so `mdev` is not in
+use as the hotplug helper at run time. This matches doc [22](22-userspace-inventory.md) (`S000udev` writes an empty
+string there after `rcS` set `/sbin/mdev`). Which handler actually mounts SD and USB media (udevd rules or something
+else) was not observed directly.
+
+## 7. Flag and debug files
+
+None present [live; absence]: no `/etc/flag_*` file, no `/etc/disable_watchdog`, no `/etc/btstack_hcidump`. The unit
+runs the stock branches of `S12app`, `sdvcam` and `bts_daemon` for these switches (doc 28 section 1). Every checklist
+item that needs one of these files created is in section 14.
+
+## 8. Wi-Fi access point
+
+**hostapd [live].** Runs as `hostapd -B /var/run/hostapd/hostapd.conf`. The config is generated at boot into
+`/var/run/hostapd/hostapd.conf` (387 bytes, mode 0644). The control socket is `/var/run/hostapd/wlan0`
+(`srwxrwx---`).
+
+Keys present (the values of `ssid` and `wpa_passphrase` were not recorded): `ssid`, `interface`, `ctrl_interface`,
+`channel`, `auth_algs`, `dtim_period`, `wpa`, `wpa_passphrase`, `driver`, `ieee80211n`, `hw_mode`,
+`ignore_broadcast_ssid`, `wpa_key_mgmt`, `wpa_pairwise`, `rsn_pairwise`, `max_num_sta`, `wpa_group_rekey`,
+`interworking`, `access_network_type`, `internet`, `asra`, `esr`, `uesa`, `venue_group`, `venue_type`.
+
+Recorded values:
+
+| Key | Value | Meaning |
+|---|---|---|
+| `hw_mode` / `channel` | `a` / `36` | 5 GHz |
+| `ieee80211n` | 1 | 802.11n on |
+| `wpa` / `wpa_key_mgmt` / `rsn_pairwise` | 2 / `WPA-PSK` / `CCMP` | WPA2-PSK, AES |
+| `ignore_broadcast_ssid` | 0 | SSID is broadcast (not hidden) |
+
+- The 802.11u interworking keys (`interworking`, `access_network_type`, `internet`, `asra`, `esr`, `uesa`,
+  `venue_group`, `venue_type`) are present. [live]
+- Doc 27 section 1 describes the generator's format string as ssid, interface, ctrl_interface, channel, auth_algs, wpa,
+  passphrase, driver, ieee80211n, hw_mode, max_num_sta, venue_type, then one free-form line. The live file has more
+  keys than that list (`dtim_period`, `ignore_broadcast_ssid`, `wpa_key_mgmt`, `wpa_pairwise`, `rsn_pairwise`,
+  `wpa_group_rekey` and the interworking group). Either the format string carries more keys than doc 27 names, or the
+  free-form line adds them. Not resolved here.
+- Doc 27 conflict 1 (is the running file rendered from `/etc/hostapd.conf`?): the live file is 5 GHz channel 36, while
+  that template is `hw_mode=g`, channel 6 (doc 27). So the running file is not a verbatim copy of the template.
+  Whether some fields are taken from it was not checked.
+- **Security note [live].** The generated file is world-readable (0644), so any local process can read the hotspot
+  passphrase. Everything of interest runs as root on this unit, so in practice this adds little, but it matters for
+  any added non-root service.
+- Where the passphrase value comes from (compiled-in literal, setting or derived; doc 27 section 1, doc 22 section 8)
+  was not checked; the value was deliberately not read out.
+
+**Addressing [live].** `wlan0` is 192.168.43.1/24. DHCP is `udhcpd /etc/udhcpd.conf`, the NET_AP row of doc 27
+section 1. Which projection mode "owns" 192.168.43.x (doc 27 conflict 2) is not decided by this.
+
+**Driver procfs [live].** The Wi-Fi driver exposes `/proc/net/rtl8733bs/wlan0/`. Entries seen include `rx_signal`,
+`linked_info_dump`, `sta_tp_info`, `trx_info` and `rate_ctl`. Their contents were not recorded, so which one is the
+best RSSI / PHY-rate source (doc 21 section 11) is still to be checked with a station associated.
+
+## 9. Bluetooth address source and pairing store
+
+**Firmware directory [live].** There is **no `/lib/firmware/bt/bdaddr` file**. `/lib/firmware/bt/` contains
+`rtl8723fs_config` (33 bytes) and `rtl8723fs_fw` (50,940 bytes). The config blob (Realtek format: signature, then
+offset/length/data entries) has three entries: offset `0x000c` (16 bytes), `0x008d` (1 byte) and `0x008f` (1 byte).
+There is **no BD_ADDR entry (offset `0x0044`)**. This matches the static layout in doc 21 section 12 item 5.
+
+**Address [live].** The address is **serial-derived**, as doc 24 section 3.4 describes (`GetSerialBtAddr`, set with
+`hci_set_bd_addr`). It is not the chip eFuse. The local Bluetooth address that `bts_daemon` reports in the log was
+compared on the unit with `sunxi_serial` from `/sys/class/sunxi_info/sys_info`, printing only the result. Address
+bytes 2-5 equal the first 4 bytes of the serial. The address is also absent from the config blob and does not share
+a vendor prefix with the Wi-Fi interface. One detail differs from doc 24: bytes 0-1 are **not zero** on the live
+unit, so something fills them with a prefix. That prefix was not traced; a likely candidate is a fixed value in
+`bts_daemon` or in Realtek init. Consequence: the BT address is predictable from the SoC serial, and the serial is
+readable by any local process.
+
+**Pairing store [live].** `/etc/bts_sink.tlv`: 176 bytes, mode 0644, root:root, held open by `bts_daemon`. Contents
+were not read. It sits on the writable overlay (section 1), as docs 19, 22 and 24 say. Its size equals the entry in the
+stock dump (doc 19 section 5); equal size says nothing about equal contents. Like `hostapd.conf`, the link-key store
+is world-readable.
+
+## 10. I2C and the MFi coprocessor
+
+With no phone session active, **no process held any `/dev/i2c-*` open** [live]. Doc 21 section 9 places the MFi chip
+on i2c-2 at `0x10` (inferred from boot-time NACKs) and expects `tclink` to open it. Whether `tclink` or `sdvcam` opens
+the bus during a CarPlay session is still open: it needs a look at `/proc/<pid>/fd` while a session is up.
+
+## 11. Bluetooth IPC as seen in the log
+
+All from the unit's logcat ring buffer for the current boot [live]. Addresses and names are replaced by placeholders.
+
+### 11.1 Init sequence from `sdvcam`
+
+1. `IPCBTSLINK_CMD_MANAGER_CONTROL_INIT base_name:Carpuride_BT-, serial_cnt:4`. The Bluetooth name is the base plus a
+   4-character suffix (suffix value deliberately not published). The INIT string is mixed case, but the name that is
+   set (`IPCBTSLINK_CMD_MANAGER_NAME_CHANGED`) is upper case, `CARPURIDE_BT-` plus the suffix. So the base is
+   upper-cased somewhere on the way. This matches doc 26 section 6.1 (cmd 0) and the naming rule in doc 24 section 2.
+2. `CONTROL_DISCOVERABLE`.
+3. `CONTROL_CONNECT address:XX:XX:XX:XX:XX:XX`: reconnect to the last device.
+
+### 11.2 READY gating confirmed
+
+After `BTS_MANAGER_READY`, `sdvcam` sends `IPCBTSLINK_CMD_MANAGER_CONTROL_SYNC_COMMAND_PROCESS` and
+`BtsManager::SyncCommandProcess` logs `Command size:N`. Commands queued before READY are replayed after it. This was
+seen 3 times in the buffer, with N = 4, 3 and 3. It confirms the gating in doc 26 section 6.1 ("Commands wait until
+BTstack is ready"), which had matched only one capture by inference. Whether anything other than cmd 1 opens the gate
+was not tested.
+
+### 11.3 Phone connect, SPP and iAP2
+
+Order seen:
+
+1. `PRE_REMOTE_ADDRESS_CHANGED`, then `REMOTE_ADDRESS_CHANGED`.
+2. `MANAGER_CONNECTED name:<phone name>`.
+3. `IPCBTSLINK_CMD_SPP_CONNECT id:5`.
+4. A series of `IPCBTSLINK_CMD_SPP_WRITE id:5 buf:<hex>, len:<n>` lines (15 writes in one session).
+
+- The `len` value in the SPP_WRITE log line counts hex characters (two per byte), so it is twice the byte count.
+- The first write is `FF 55 02 00 EE 10`, the iAP2 link-detect sequence. The following writes start with `FF 5A`
+  (iAP2 link packets).
+- One write carries a DER PKCS#7 SignedData structure (`30 82 … 06 09 2A 86 48 86 F7 0D 01 07 02`), consistent with the
+  Apple MFi authentication certificate. [live, inferred for what it is]
+- So the wireless-CarPlay bootstrap (iAP2 over Bluetooth SPP/RFCOMM) arrives at `bts_daemon` from `sdvcam`'s side of
+  the IPC and is carried by `bts_daemon`, which fits the SPP path in doc 26 section 6.1 (`tclink` event 16 to `sdvcam`,
+  then BTS cmd 93). Which process reads the MFi chip is still open (section 10).
+- **Privacy:** `bts_daemon` logs full SPP payloads at info level, so iAP2 identification and certificate bytes land in
+  the log buffer. This confirms on the live unit the logging hazard of doc 28 section 3. Whether the Wi-Fi information
+  frame (hotspot credentials) was among the 15 writes was not determined here; treat every saved logcat as sensitive.
+
+### 11.4 Disconnect flow
+
+Seen 3 times:
+
+1. `IPCBTSLINK_CMD_MANAGER_CONTROL_DISCONNECT`
+2. `BTS_MANAGER_CONTROL_DISCONNECT`
+3. `BTS_MANAGER_HFP_DISCONNECT`, `BTS_MANAGER_A2DP_DISCONNECT`
+4. `HCI_EVENT_DISCONNECTION_COMPLETE`
+5. `BTS_MANAGER_DISCONNECTED`
+6. on the `sdvcam` side, `IPCBTSLINK_CMD_MANAGER_DISCONNECTED`
+
+So a DISCONNECT sent by `sdvcam` is acted on and tears down HFP, A2DP and the ACL. This bears on doc 26 conflict C1:
+whatever `sdvcam` puts on the wire for DISCONNECT is effective. The wire bytes (a bare cmd 11, or cmd 100 with
+sub-code `0x0B`) were not captured, so C1 itself stays open.
+
+### 11.5 No IPC errors logged
+
+No line containing `checksum` or `rewrite_count` appears anywhere in the buffer [absence]. No IPC checksum errors or
+retransmit give-ups were logged this boot. That is absence in one buffer, not proof that those paths never run.
+
+## 12. Corrections to earlier docs
+
+Docs 01-18 are not edited (house rule); their rows are recorded here only. In docs 19-28 a short "Corrected (doc 29
+§N)" or "Note (doc 29 §N)" sits next to each statement listed.
+
+| Doc | Statement | Live result | Section |
+|---|---|---|---|
+| 26 §4 (lifecycle bullets) and "Agreement" note; 24 §8 | The BTS cmd FIFOs are mode 0666, so any local process can write frames | Mode **0644** (`prw-r--r--`), root:root. Only root can write them; the daemons run as root | 3 |
+| 21 §5 | sysfs `watchdog0` has a `timeleft` attribute | No `timeleft` attribute on the live unit | 2 |
+| 21 §8 | `iap` gadget misc node is probably `/dev/ly_iap` (inferred) | `/dev/ly_iap` does not exist on the running unit; the node name stays unconfirmed | 5 |
+| 21 §12-13 | BD_ADDR comes from the RTL8733BS BT eFuse (inferred) | Serial-derived: address bytes 2-5 = first 4 bytes of `sunxi_serial` (doc 24's `GetSerialBtAddr`) | 9 |
+| 24 §3.4 | `GetSerialBtAddr` leaves BD_ADDR bytes 0-1 at zero | Bytes 0-1 are non-zero live; a prefix is applied somewhere (not traced) | 9 |
+| 27 §1 (first table row) | Key list of the generated `hostapd.conf` | Incomplete: the live file also has `dtim_period`, `ignore_broadcast_ssid`, `wpa_key_mgmt`, `wpa_pairwise`, `rsn_pairwise`, `wpa_group_rekey` and the 802.11u interworking keys (refinement, not a contradiction) | 8 |
+| 18 §2 | `sdvcam` opens `/dev/transform`, so every frame is rotated; `/dev/googlevp9_dev` is a decoder it drives | Neither node exists (confirms doc 21 C4) | 5 |
+| 18 §4 | `leds/bt_sink_en`, `bt_source_en` exist and `bt_source_en` arms BT-source mode | Neither LED exists; the list is `ahd_pwr_en`, `aux_en`, `bt_en`, `spk_en`, `vcc_sec2_en`, `wlan_en` (confirms doc 21 C5) | 5 |
+| 18 §4 | `/tmp/event/*` are Unix-domain sockets | The `btssinklink_cmd` endpoints are named pipes; only `unix.domain` is a socket (confirms doc 26) | 3 |
+| 18 §4 | Embedded civetweb HTTP server is "a real network/control surface" | The code is present, but nothing listens on 80, 8080 or any other web port in the stock config with no phone connected | 4 |
+
+Live results that agree with earlier docs (no correction needed): watchdog 10 s once `sdvcam` runs (doc 21 X3, doc 23
+conflict 1); overlay mount layout (doc 20 §9); empty kernel hotplug helper after `S000udev` (doc 22); `/dev/ts` as a
+misc device (doc 21 §6); listener owners (doc 26 §1); Wi-Fi on 5 GHz channel 36 (docs 12, 16); Realtek BT config
+layout with no BD_ADDR entry (doc 21 §12); `/etc/bts_sink.tlv` on the overlay (docs 19, 22, 24).
+
+## 13. Answers to needs-runtime items
+
+| Doc | Item | Result | Status |
+|---|---|---|---|
+| 21 | `ls -l /dev/transform /dev/googlevp9_dev`, check `sdvcam` fds | Both absent, so `sdvcam` cannot hold them (§5) | settled |
+| 21 | `ls -l /dev/ly_iap /dev/ts /sys/class/leds` | `/dev/ts` is char 10:53; LEDs listed, no `bt_sink_en`/`bt_source_en`; `/dev/ly_iap` absent, so the iAP node name is not confirmed (§5) | partly settled |
+| 21 §12 item 4 (inline) | `bt_sink_en`/`bt_source_en` absent | Absent (§5) | settled |
+| 21 | `watchdog0` `bootstatus`, `timeout`, `timeleft`; compare after a watchdog reboot | `timeout` 10, `bootstatus` 0, no `timeleft`; the comparison after a watchdog reboot needs one (§2) | partly settled |
+| 21 | `/proc/net/rtl8733bs/wlan0/*` paths for RSSI / PHY rate | Directory exists with `rx_signal`, `linked_info_dump`, `sta_tp_info`, `trx_info`, `rate_ctl`; contents not read (§8) | partly settled |
+| 21 | MFi chip on i2c-2 `0x10` via `/proc/<tclink>/fd` | No process holds `/dev/i2c-*` without a phone session; during a session still open (§10) | partly settled |
+| 21 | Userspace consumer of the `iap` gadget function | `/dev/ly_iap` does not exist on the running unit (§5) | partly settled |
+| 22 | Which hotplug handler mounts SD/USB (C4) | Kernel hotplug helper is empty, so `mdev` is not the helper at run time; the actual mounter was not observed (§6) | partly settled |
+| 22 | Where the live hostapd passphrase originates | File is generated at boot into `/var/run/hostapd/` and has a `wpa_passphrase` key; value and origin not checked (§8) | partly settled |
+| 23 | RPC listener started by code A: port, transport, exposure | Not running in normal operation (nothing on 24465, no other unexplained TCP listener); code not entered (§4) | partly settled |
+| 23 / 20 | Does the kernel or U-Boot arm/feed the watchdog before `sdvcam` | `sdvcam` is the only holder of `/dev/watchdog` and the timeout is its 10 s; the pre-`sdvcam` window was not observed (§2) | still open |
+| 24 | Which BD address the RTL8733BS uses | Serial-derived (`GetSerialBtAddr`): bytes 2-5 = first 4 bytes of `sunxi_serial`. No `bdaddr` file, no BD_ADDR config entry (§9) | settled |
+| 24 | HCI-dump flag and SPP_WRITE logging on the live unit | SPP_WRITE logging confirmed (full payloads at info level); HCI-dump flag absent and untested (§7, §11.3) | partly settled |
+| 26 | Owners of 7000 and 4334 (`tclink`) and 5037 (adbd) | Confirmed by inode match; also `tclink` UDP 3721 (§4) | settled |
+| 26 | What sets RPC type 1, and a listener on `<gateway>:24465` | No listener on 24465 (no phone connected); what sets type 1 not tested (§4) | partly settled |
+| 26 | Settle C1: capture an actual DISCONNECT | DISCONNECT from `sdvcam` is acted on (HFP, A2DP, ACL torn down, 3 times); wire bytes not captured (§11.4) | partly settled |
+| 26 | Stray ACK effect; watch for `rewrite_count` | No `rewrite_count` or `checksum` lines in one buffer without injection; the injection test needs a change (§11.5) | partly settled |
+| 26 | `ls -l /tmp/event`: FIFOs 0666 and roles | Mode is 0644, not 0666 (corrected); both FIFOs held by both daemons, fd access modes not read (§3) | partly settled |
+| 26 | READY gating (`Command size:` after READY) | Confirmed 3 times (N = 4, 3, 3); whether anything else opens the gate not tested (§11.2) | settled |
+| 26 | Which hot-plug helper wins at boot (`/proc/sys/kernel/hotplug`) | Empty after boot; the udisk/hdmi/cvbs/usb2host/ts and `vin-hotplug` parts not checked (§6) | partly settled |
+| 27 | Live `hostapd.conf`: which value feeds `wpa_passphrase` | Key present; value deliberately not read or compared (§8) | partly settled |
+| 27 | Does `EyeseeLinux::HttpServer` bind a port | No HTTP listener on any web port, stock config, no phone connected (§4) | settled |
+| 27 | Conflicts 1 and 2 (hostapd config source; owner of 192.168.43.x) | Running file is 5 GHz ch 36, not a verbatim copy of the 2.4 GHz template; 192.168.43.1/24 with `/etc/udhcpd.conf`; mode ownership not decided (§8) | partly settled |
+| 28 | Saved logcat holds the iAP2 frames | SPP payloads (iAP2 link packets, MFi certificate) are in the live buffer; the Wi-Fi information frame not identified; TF-card copies not checked (§11.3) | partly settled |
+
+## 14. Still open — needs changes on the unit
+
+Everything below needs the unit changed in some way, so it was out of scope for this read-only round.
+
+**Creating flag files.**
+- `/etc/btstack_hcidump`: output, framing, growth rate, read only at daemon start (doc 28 checklist, first three
+  items); using the dump for doc 14's open questions.
+- `/etc/disable_watchdog` semantics (doc 28); kernel watchdog state with `/etc/flag_watchdog` present (doc 23).
+- `flag_capture` on SD/USB (doc 28); `/etc/flag_tclink_log` with wireless CarPlay to see the `ap_ssid_` /
+  `bt_local_addr_` gate (doc 25).
+
+**Restarting daemons or changing the boot.**
+- Whether the kernel feeds `sunxi-wdt` until `sdvcam` opens it (doc 20); `tc_daemon reboot &` from an overlay
+  `S12app` (doc 22).
+- CarPlay with the Bluetooth daemon stopped or late (doc 25).
+- `bootstatus` / `poweron_reason` after a deliberate watchdog reboot (doc 21).
+- SD-card `tclink/tclink.sh` with and without `#!/bin/sh`, and the SD-mount race against `START-TCLINKAPP` (doc 22).
+- `tc_debug_entry.sh` and SD removal (doc 28).
+
+**Re-pairing or changing the pairing list.**
+- Which deletion removed phone A's key, and `sdvcam`'s handling of event `0x25` (doc 24 C1 and checklist).
+- The `ConnectBt` remove branch (doc 23); `sdvcam`'s own `rm /etc/bts_*.tlv` on forget-all (doc 24).
+
+**Injecting IPC frames or commands.**
+- Stray-ACK effect and `rewrite_count` under injection; oversized length field (doc 26, doc 24).
+- CONNECT to a different phone and whether `sdvcam` retries (doc 26, doc 24).
+- The wire bytes of DISCONNECT, REMOVEALL and SCAN (doc 26 C1), event wire form (C2) and internal ids (C11/C12).
+- `/dev/tc-daemon-fifo` argument injection (doc 26).
+
+**Corrupting env, boot or overlay, or removing libraries.**
+- Blank and unmountable `overlay`, corrupt `env`, bad MBR CRC, corrupted `boot` payload, stale blocks, corrupted boot0
+  and FEL (doc 19 checklist).
+- Moving `libtcauto` / `libtccast` aside (docs 22, 25); a kernel without `/sys/kernel/tcnct` or a different board
+  (doc 24).
+
+**UART capture.**
+- Full boot0 and U-Boot log, the `2`-key FEL path, `bootdelay=0` interrupt, reboot-to-FEL flag, LRADC keys and
+  `[fel_key]` (doc 20 checklist).
+
+**An active CarPlay session (or call, or media playback).**
+- Which process opens the MFi i2c bus (doc 21 section 9).
+- Listeners with a phone connected, including 24465 and any HTTP port (doc 26, doc 27).
+- Whether the Wi-Fi information frame appears in the SPP_WRITE log (doc 28); the source of the repeated
+  `SPP_CONNECT id:5` lines (doc 26 C8).
+- Flow audio format during a call (doc 26); mDNS service registrations seen from another station (doc 27).
+- RSSI / PHY-rate contents of `/proc/net/rtl8733bs/wlan0/*` with a station associated (doc 21).
+
+Some read-only checks from the earlier checklists were not part of this round either, for example `/proc/<tclink>/maps`
+(doc 25), the `soc_info` commands 0, 1 and 6 (doc 21) and the `otadata` read (doc 22). They need no change on the unit.

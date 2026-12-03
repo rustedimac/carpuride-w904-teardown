@@ -262,7 +262,7 @@ the record.
 - [ ] What triggers CheckFirmwareTask_ (card insert versus boot scan) and which file name pattern it looks for (0xcf48c, 0x85e38, 0x80344).
 - [ ] Whether U-Boot rewrites `upgrade_finished=1` itself, and where `tc_upgrade.cfg` must sit (card root assumed).
 - [ ] How DevPanel (panel id 8) is opened from the UI (gesture, tap count or panel-type value).
-- [ ] Whether the RPC listener started by code A survives a reboot, its port and transport, and what it exposes.
+- [ ] Whether the RPC listener started by code A survives a reboot, its port and transport, and what it exposes. — partly answered, doc 29 §4: in normal operation nothing listens on 24465 and no unexplained TCP listener exists; code A itself was not entered.
 - [ ] Bluetooth reconnect limit, if any, in BluetoothSinkPresenter::HandleBluetoothAdapterMsg (0x7bd80 and following).
 - [ ] Confirm the ConnectBt remove branch by temporarily dropping a non-essential paired device from the saved list (back up the bts sink TLV store first).
 - [ ] Kernel watchdog state with `/etc/flag_watchdog` present (does the kernel or U-Boot arm it anyway?).
