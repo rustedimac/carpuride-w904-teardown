@@ -196,6 +196,31 @@ and lives in the research findings (`w4/0004-sdvcam-method-map-from-log-calls.md
   Use the `.dynsym` vtable slots plus the disassembly listing.
 - Annotations were not persisted; names established are recorded in section 5 and the other sections of this doc.
 
+### Second pass (2026-12-03, "v2")
+
+A gap-filling pass on the saved project (Ghidra 12.2 headless on macOS, JDK 25) closed the gaps above:
+
+- **The failure at 0x209b8c is the embedded Lua 5.1 VM** (`luaV_execute`, the same code as `bts_daemon` 0x9d01c, see doc
+  [24](24-bts-daemon.md) sections 1 and 6). The v1 note's error text is wrong: the stub Ghidra wrote says "Bad instruction
+  count exceeded" with overlapping instructions. Cause: dispatch is `ldr pc, [table, op, lsl #2]` with the table address on the
+  stack, so Ghidra sized the table from the 6-bit opcode mask (64) and decoded string data past its end. Lua 5.1 has 38
+  opcodes; a 38-entry jump-table override (table at 0x4c857c) makes it decompile (4,936 bytes).
+- **Missing functions recovered: 1,528.** Entries come from code pointers in data (vtables, callback tables, init arrays; the
+  low bit selects Thumb), then from direct calls out of the new functions, accepted only in `.text`/`.init`/`.fini` (Ghidra
+  marks `.rodata` executable because it shares the R-X segment). Every recovered entry was cross-checked against an objdump
+  listing (in `.text`, instruction at the entry); 5 junk candidates (Thumb decodes inside ARM code, literal pools, one C++
+  exception-cleanup fragment) were removed. Both examples above are now functions: the checksum 0x2d245c decompiles to "sum
+  the bytes, return the bitwise NOT" (doc [26](26-ipc-protocols.md) section 5), and 0x2d57a0 (100 bytes) is recovered.
+- **Section 5 names applied: 761.** Each name is put on the Ghidra function that contains the method's `log_printf` call
+  sites, not on `fstart_guess`, and only where the function still had a default name. The doc 14 / section 3 seeds land on the
+  exact entries (BluetoothCtrl::ConnectBt 0xbc7dc; BtsLinkClient RemoveDevice 0xd38e8, RemoveAllDevice 0xd3a48, ConnectBt
+  0xd3b84, DisconnectBt 0xd3cf4). Where a function already had a `.dynsym` name (90 cases), the log name agrees with it
+  (for example `EyeseeLinux::WatchDog::WatchDogThread`). Not applied: 89 conflicts (one function logs as two methods, usually
+  inlining), 57 rows whose call sites fall in two functions, 122 with no function at the sites.
+- Result: **13,894 functions** = 12,681 decompiled, 1,213 thunks, **0 failures**. Every v1 entry is still present.
+- Remaining limits: code reached only through computed jumps, tail calls from unrecovered code, or exception tables can still
+  be missing; class names derived from source-file names are usually, not always, the real class; lambdas are unnamed.
+
 ## Corrections to earlier docs
 
 | Doc | Statement | Correction | Source |

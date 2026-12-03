@@ -169,8 +169,10 @@ Evidence [static]: `sdvcam` `GenerateIPCLinkFrame` 0x2d2ef8, `ParseIPCLinkFrame`
 0x8d41c, `readThread` 0x8d608, `writeThread` 0x8dd54 (w5/0004). Strings `checksum error!` (0x8cdc0),
 `id:%s, rewrite_count:%d` (0x8da44), `rewrite_count > 3` (0x8da80).
 
-`bts_daemon` reaches the checksum through vtable `_ZTV18IPCLinkCmdDataLink` 0xe54bc, slot 6 (code at 0x91454, not turned
-into a function by Ghidra; see doc 24 section 6). The repeated `IPCBTSLINK_CMD_SPP_CONNECT id:5` lines in the live
+`bts_daemon` reaches the checksum through vtable `_ZTV18IPCLinkCmdDataLink` 0xe54bc, slot 6 (code at 0x91454; Ghidra's
+first pass did not create the function, the second pass did, see doc 24 section 6). Decompiled, both copies (`sdvcam`
+0x2d245c, `bts_daemon` 0x91454) are the same 44-byte routine: add up the bytes into an 8-bit sum and return its bitwise
+NOT, which confirms the formula above [static]. The repeated `IPCBTSLINK_CMD_SPP_CONNECT id:5` lines in the live
 capture are discussed in C8 (w5/0004).
 
 **Receiver** (byte-by-byte scanner): `0x2E` parses a frame; a good frame is queued, then ACK 0xFF is sent; a checksum
