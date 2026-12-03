@@ -237,7 +237,7 @@ blitter userspace could use for the page-slide compositing that doc 12 measured
 at 84 % CPU. Whether `sdvcam` uses it per frame is needs-runtime. — static
 (numbers), inferred (names)
 
-### No `/dev/transform` or `/dev/googlevp9_dev` driver — inferred
+### No `/dev/transform` or `/dev/googlevp9_dev` driver — inferred (both nodes absent live, doc 29 §5)
 
 No kernel code creates either node: no symbols, no `.ko`, and the only
 "transform" string in the Image is a G2D error message (`irq_of_parse_and_map
@@ -270,6 +270,7 @@ overwrite scan-out buffers. Harmless to flash. — static
 - sysfs `/sys/class/watchdog/watchdog0/`: `state`, `status`, `timeout`,
   `timeleft`, `bootstatus`, `identity`, `nowayout`, `pretimeout*`, plus a
   **non-upstream write-only `switch`**. — static
+  **Corrected (doc 29 §2):** the live `watchdog0` has no `timeleft` attribute (it reads `timeout` 10, `bootstatus` 0).
 
 **`switch_store` (`0xc020736c`, 46 bytes, Thumb-2).** Writing `1`: if the core
 says the HW watchdog is running and the ops have `ping`, it pings, otherwise it
@@ -301,7 +302,7 @@ behind `echo 0 > /sys/class/watchdog/watchdog0/switch` in docs 12/16/18. — sta
 | Interface | Purpose | Conf. |
 |---|---|---|
 | `/dev/input/event2` | evdev multitouch stream (what `sdvcam` reads, doc 12) | static |
-| `/dev/ts` (misc `ts`) | vendor control node. Sends uevents `CALIBRATE=1` / `TOUCHDOWN=0`; udev rule (`etc/udev/rules.d/10-local.rules`, line 22) routes them to `/usr/bin/udev_handler change ts`. `sdvcam` opens `/dev/ts` (strings line 3827). | static; misc fops binding inferred |
+| `/dev/ts` (misc `ts`) | vendor control node. Sends uevents `CALIBRATE=1` / `TOUCHDOWN=0`; udev rule (`etc/udev/rules.d/10-local.rules`, line 22) routes them to `/usr/bin/udev_handler change ts`. `sdvcam` opens `/dev/ts` (strings line 3827). | static; misc fops binding inferred (live: char 10:53, the misc major, doc 29 §5) |
 | `/proc/gt9xx_config` | read/write the GT9xx config block | static |
 | Goodix tool node (`goodix_tool_read/write` `0xc01dde50`/`0xc01dda90`) | vendor debug and **firmware-update** channel ("update_proc", burn strings; logs named `gmnode%04d%02d%02d`). The node name was not found as a string. | static |
 | `gtp_gesture_enable` | gesture wake; DTS has no `ctp_gesture_wakeup` so it is off | static |
@@ -455,6 +456,7 @@ adjacent to the iap functions). It emits `IAP_STATE=CONNECTED` /
 `IAP_STATE=DISCONNECTED` uevents. One ioctl, `0x40044C01` (`_IOW('L', 1, int)`),
 copies a 4-byte online flag back to user: a "get connected state" call despite
 the `_IOW` encoding. — static
+**Corrected (doc 29 §5):** `/dev/ly_iap` does not exist on the running unit, so the node name is unconfirmed.
 
 - No rootfs string references `functions/iap.*` or `/dev/ly_iap`. The user is
   probably `libtxzEngineUSB.so`/`tclink`, building the path at run time (open).
@@ -496,7 +498,7 @@ driver owns `0x10`. Apple MFi coprocessors use `0x10`/`0x11` and NACK while
 asleep, so the retry pattern fits; doc 18 already says `libtclink` talks to the
 MFi chip over `/dev/i2c-%d` (`tclink_setMfiInfo(int bus, int addr)`). So the MFi
 chip is probably on i2c-2 (twi2) at `0x10`, sharing the bus with the RTC.
-Confirm with `/proc/<tclink>/fd` (needs-runtime). Plain reads/probes of `0x10`
+Confirm with `/proc/<tclink>/fd` (needs-runtime; partly answered in doc 29 §10: no process holds `/dev/i2c-*` without a phone session). Plain reads/probes of `0x10`
 are harmless; **never write** to it: it is the per-unit Apple authentication
 identity.
 
@@ -575,7 +577,7 @@ exactly (static):
 procfs `proc_get_*`/`proc_set_*` handlers sit under the driver's
 `/proc/net/rtl8733bs/<if>/` tree (linked_info_dump, sta_tp_dump, halmac_info,
 tx power, scan deny, ...). Useful for RSSI/PHY rate since there is no `iw`
-(doc 12). Exact paths are needs-runtime.
+(doc 12). Exact paths are needs-runtime (live directory listing: doc 29 §8).
 
 Where the Wi-Fi MAC comes from (location only): chip eFuse, logical offset
 `0x11A` (6 bytes). The captured diag dmesg dumps the whole eFuse map and prints
@@ -612,13 +614,13 @@ safe (`ap_ctrl.sh` does it). Never load with eFuse-write or MP options; the
    `sdvcam`'s writes to them fail harmlessly. The strings are probably left over
    from a board variant with separate sink/source modules. A2DP-source (unit to
    car) is therefore not gated by a GPIO here. — inferred; needs-runtime
-   (`ls /sys/class/leds`)
+   (`ls /sys/class/leds`) (settled live: neither LED exists, doc 29 §5)
 5. Firmware is loaded by userspace (`bts_daemon`) from
    `/lib/firmware/bt/rtl8723fs_fw` (50,940 B, "Realtech" header) and
    `rtl8723fs_config` (33 B, signature `0x8723ab55`, entries at `0x000c` (16 B,
    UART/baud), `0x008d`, `0x008f`). There is **no BD_ADDR override entry**, so
    the BD_ADDR is probably read from the chip eFuse. — static (layout); inferred
-   (BD_ADDR source)
+   (BD_ADDR source) (**Corrected (doc 29 §9):** live, the BD_ADDR is serial-derived (`GetSerialBtAddr`, doc 24 §3.4), not eFuse)
 
 Pairing keys live in userspace files (`bts_sink.tlv`, see doc 14); the kernel
 holds none. Adding a BlueZ stack needs modules (`bluetooth.ko`, `hci_uart.ko`)
@@ -630,7 +632,7 @@ speaking raw HCI on `/dev/ttyS1` from userspace. — static
 | Identity | Stored in | Exposed by | Survives reflash? |
 |---|---|---|---|
 | Wi-Fi MAC (wlan0 = wlan1) | RTL8733BS eFuse, logical `0x11A` | driver at init; printed in clear in boot dmesg | yes (not in SPI flash) |
-| BT BD_ADDR | RTL8733BS BT eFuse (inferred) | `bts_daemon` via HCI Read_BD_ADDR | yes |
+| BT BD_ADDR | SoC serial, bytes 2-5 (`GetSerialBtAddr`; live, doc 29 §9); was "BT eFuse (inferred)" | `bts_daemon` via HCI Read_BD_ADDR | yes |
 | Phone (client) MACs | RAM only | boot dmesg `STA [..]` and `set pairwise key ... addr:` lines | n/a; mask when quoting |
 | SoC chip ID / SID | SoC eFuse | `/dev/sunxi_soc_info` cmds 3/4; `/sys/class/sunxi_info/sys_info` | yes |
 | USB serial | fixed fallback in kernel and `M50usb` | adb/gadget descriptors | not per unit |
@@ -689,18 +691,18 @@ Original claims, for the record:
 
 ## Needs-runtime checklist
 
-- [ ] `ls -l /dev/transform /dev/googlevp9_dev` (expected absent) and check `/proc/<sdvcam>/fd` for either (section 4)
-- [ ] `ls -l /dev/ly_iap /dev/ts /sys/class/leds` to confirm the iAP node name, the touch misc node, and that `bt_sink_en`/`bt_source_en` are absent (sections 6, 8, 12)
+- [x] `ls -l /dev/transform /dev/googlevp9_dev` (expected absent) and check `/proc/<sdvcam>/fd` for either (section 4) — **settled live 2026-12-03, doc 29 §5:** both absent, so `sdvcam` cannot hold either.
+- [ ] `ls -l /dev/ly_iap /dev/ts /sys/class/leds` to confirm the iAP node name, the touch misc node, and that `bt_sink_en`/`bt_source_en` are absent (sections 6, 8, 12) — partly answered, doc 29 §5: `/dev/ts` is char 10:53, no `bt_sink_en`/`bt_source_en`; `/dev/ly_iap` absent, so the iAP node name is unconfirmed.
 - [ ] `/dev/sunxi_soc_info` ioctl 0, 1 and 6 (read-only) to learn secure-boot / ROTPK state; never publish cmd 3/4 output (section 7)
-- [ ] `cat /sys/class/watchdog/watchdog0/{bootstatus,timeout,timeleft}` and compare `bootstatus` / `poweron_reason` after a watchdog reboot versus power loss (section 5)
+- [ ] `cat /sys/class/watchdog/watchdog0/{bootstatus,timeout,timeleft}` and compare `bootstatus` / `poweron_reason` after a watchdog reboot versus power loss (section 5) — partly answered, doc 29 §2: `timeout` 10, `bootstatus` 0, no `timeleft` attribute; the reboot comparison not done.
 - [ ] disp `LAYER_GET_CONFIG2` (0x4a) struct layout, for a read-only UI-layer grabber (section 4)
 - [ ] Validate reading the UI layer framebuffer from DRAM via `/dev/mem` plus `MEM_GETADR` (section 7)
 - [ ] Whether `sdvcam` uses G2D per frame (section 4)
-- [ ] `/proc/net/rtl8733bs/wlan0/*` exact paths for RSSI / PHY rate (section 11)
-- [ ] Confirm the MFi chip on i2c-2 `0x10` via `ls -l /proc/<tclink>/fd` or the `tclink_setMfiInfo` arguments (section 9)
+- [ ] `/proc/net/rtl8733bs/wlan0/*` exact paths for RSSI / PHY rate (section 11) — partly answered, doc 29 §8: entries include `rx_signal`, `linked_info_dump`, `sta_tp_info`, `trx_info`, `rate_ctl`; contents not read.
+- [ ] Confirm the MFi chip on i2c-2 `0x10` via `ls -l /proc/<tclink>/fd` or the `tclink_setMfiInfo` arguments (section 9) — partly answered, doc 29 §10: no process holds `/dev/i2c-*` without a phone session; during a session still open.
 - [ ] Correlate `sdvcam` call sites with GT9xx ioctls 0xC0046700/01/03/06-08 and DA380 ioctl pairing (section 6)
 - [ ] Which `soc_info` command `sdvcam` issues and what consumes the chip ID (section 7)
-- [ ] Userspace consumer of the `iap` gadget function, and whether stock firmware ever enables device-mode iAP (section 8)
+- [ ] Userspace consumer of the `iap` gadget function, and whether stock firmware ever enables device-mode iAP (section 8) — partly answered, doc 29 §5: `/dev/ly_iap` does not exist on the running unit.
 - [ ] Whether U-Boot verifies the uImage CRCs before `bootm` (section 1)
 - [ ] The Goodix tool node name (not found as a string); read-only discovery only (section 6)
 - [ ] The second `hsqs` magic at flash `0x370000` (section 1)

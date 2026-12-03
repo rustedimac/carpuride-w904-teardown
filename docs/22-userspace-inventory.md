@@ -310,7 +310,7 @@ hot-restartable" holds for the stock boot, but see section 7.
 - [ ] On a test unit with FEL recovery ready, delete `libtcauto`/`libtccast` (no stub) to confirm tclink fails to load and CarPlay does not come up (section 4, resolves C1).
 - [ ] Place a `tclink/tclink.sh` on an SD card with and without a `#!/bin/sh` line and confirm it runs as root (ENOEXEC fallback) (section 5).
 - [ ] Measure SD mount time against the first `START-TCLINKAPP` (about 3 s after boot) to see when stock tclink wins the race (section 5).
-- [ ] Observe which hotplug handler (udevd rules or mdev `hotplug.sh`) actually mounts SD/USB after boot (C4).
+- [ ] Observe which hotplug handler (udevd rules or mdev `hotplug.sh`) actually mounts SD/USB after boot (C4). — partly answered, doc 29 §6: `/proc/sys/kernel/hotplug` is empty at run time, so mdev is not the kernel helper; the actual mounter was not observed.
 - [ ] Test `tc_daemon reboot &` in an overlay `S12app`: exact restart conditions and delays, watchdog feeding while sdvcam is up, what the `reset` and `/tmp/update/` steps do (section 7).
-- [ ] Trace where the live hostapd passphrase originates (fixed, setting or derived) (section 8).
+- [ ] Trace where the live hostapd passphrase originates (fixed, setting or derived) (section 8). — partly answered, doc 29 §8: generated at boot into `/var/run/hostapd/hostapd.conf` (0644) with a `wpa_passphrase` key; value and origin not checked.
 - [ ] Confirm the video decoders are built into sdvcam and that the cedarc `CreateSpecificDecoder` dlopen finds nothing (section 4, inferred).

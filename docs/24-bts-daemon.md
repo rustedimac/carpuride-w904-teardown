@@ -44,7 +44,7 @@ The client-UUID set also holds `ec884348-cd41-40a2-9727-575d50bf1fd3` and the iA
 
 ### Bluetooth name **[static]**
 
-Name = INIT base name + the first `serial_cnt` upper-case hex characters of md5(SoC serial). `GetCpuSerial` (`0x1a580`) obtains the serial by running `cat /sys/class/sunxi_info/sys_info` and `echo %s | md5sum` through the shell. That is the per-unit `CARPURIDE_BT-xxxx` suffix. The value was not recorded. Because the name derives from the SoC serial, a restore onto a different board changes the name (inferred).
+Name = INIT base name + the first `serial_cnt` upper-case hex characters of md5(SoC serial). `GetCpuSerial` (`0x1a580`) obtains the serial by running `cat /sys/class/sunxi_info/sys_info` and `echo %s | md5sum` through the shell. That is the per-unit `CARPURIDE_BT-xxxx` suffix. The value was not recorded. (Live, doc 29 §11.1: the INIT base string is `Carpuride_BT-`, `serial_cnt` 4; the name actually set, per `MANAGER_NAME_CHANGED`, is upper case `CARPURIDE_BT-` plus 4 characters, as stated here.) Because the name derives from the SoC serial, a restore onto a different board changes the name (inferred).
 
 ## 3. Where pairing keys live, and the delete path
 
@@ -76,7 +76,7 @@ Evidence: `CommandProcess` case 5 in `CommandRecivedCallback` `0x21150`.
 
 - `GetSerialBtAddr` (`0x1a864`) parses the `sunxi_serial` line of `/sys/class/sunxi_info/sys_info` and copies 4 bytes of it into `bd_addr[2..5]`. Bytes 0-1 stay 0. The address is set with `hci_set_bd_addr` (`0x6bd80`).
 - The source role adds 1 to the last byte.
-- Realtek init also reads `/lib/firmware/bt/bdaddr` and `rtk_btconfig.txt`. Which address the chip finally uses is **needs-runtime**.
+- Realtek init also reads `/lib/firmware/bt/bdaddr` and `rtk_btconfig.txt`. Which address the chip finally uses is **needs-runtime**. (Settled live, doc 29 §9: serial-derived. Address bytes 2-5 equal the first 4 serial bytes; there is no `bdaddr` file and no BD_ADDR config entry. **Corrected:** bytes 0-1 are not zero live.)
 - This is per-unit identity. Location only is recorded here; no value.
 
 ## 4. Vendor device-binding gate and restore safety **[inferred]**
@@ -174,7 +174,7 @@ Neither dump is part of this repo.
 
 The w5 findings on the IPC side live in other docs. Where each claim, with its confidence and evidence addresses, sits:
 
-- FIFO direction, service/client roles, FIFO mode 0666 (w5/0003): [26](26-ipc-protocols.md) section 4.
+- FIFO direction, service/client roles, FIFO mode 0666 (w5/0003): [26](26-ipc-protocols.md) section 4. **Corrected (doc 29 §3):** live mode is 0644.
 - Frame format, ACK/NAK bytes, 100 ms retransmit with at most 3 rewrites, no sequence number, unchecked length (w5/0004): [26](26-ipc-protocols.md) section 5.
 - Command table with internal codes, READY gating, CONNECT to another phone drops the current link (w5/0005): [26](26-ipc-protocols.md) section 6.1.
 - Event table and wire forms (status frame cmd 0x64 versus dedicated commands) (w5/0006): [26](26-ipc-protocols.md) section 6.2.
@@ -194,10 +194,10 @@ No finding in this list contradicts another. Corrections and tensions against th
 
 - [ ] Which deletion removed phone A's key in the doc 14 log: the daemon's SSP re-pair branch (`0x1cf34`) or sdvcam's `ConnectBt` "remove it" path (C1)? Trace by forgetting the unit on the phone and re-pairing, with logcat running.
 - [ ] Does the `HandlePacketCallback` delete branch fire only when a key already exists, and does `sdvcam` then drop its own list entry on event cmd `0x25`?
-- [ ] Which BD address does the RTL8733BS actually use: the serial-derived one (`GetSerialBtAddr`) or `/lib/firmware/bt/bdaddr` / `rtk_btconfig.txt` (3.4)?
+- [x] Which BD address does the RTL8733BS actually use: the serial-derived one (`GetSerialBtAddr`) or `/lib/firmware/bt/bdaddr` / `rtk_btconfig.txt` (3.4)? — **settled live 2026-12-03, doc 29 §9:** serial-derived (bytes 2-5 = first 4 serial bytes; bytes 0-1 non-zero, so there is a prefix). Neither `bdaddr` nor `rtk_btconfig.txt` exists on the unit.
 - [ ] Does `sdvcam` itself remove `/etc/bts_*.tlv` on a forget-all, as the finding claims (3.3)? Only the daemon's no-op `rm` is established statically.
 - [ ] Does a kernel without `/sys/kernel/tcnct`, a different flash chip or a different board really break Bluetooth and force a reboot about 60 s later (section 4)? Test only with a FEL backup in hand.
-- [ ] Do the HCI-dump flag file and the iAP2 SPP_WRITE logging behave on the live unit as the static findings say (section 7)? Check before sharing any capture.
+- [ ] Do the HCI-dump flag file and the iAP2 SPP_WRITE logging behave on the live unit as the static findings say (section 7)? Check before sharing any capture. — partly answered, doc 29 §11.3: SPP_WRITE payloads are logged in full at info level (iAP2 frames and the MFi certificate); the HCI-dump flag is absent and untested.
 - [ ] See also the IPC and debug checklists in [26](26-ipc-protocols.md) and [28](28-hidden-debug-features.md) (READY gating, FIFO modes, HCI dump timing, internal-code ids), which carry the needs-runtime items of w5/0003 to 0009.
 - [ ] Does `sdvcam` send CONNECT again after a CONNECT to a different phone drops the current one (relevant to doc 14 option B)?
 - [ ] How do stray ACKs from an injected IPC frame affect `sdvcam` (stop-and-wait ACK path at `0x8d41c`; relevant to doc 14 option B)?
