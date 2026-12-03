@@ -496,7 +496,9 @@ up, some process makes about 90 rapid write attempts to i2c-2 address `0x10`
 that end in NACK (`incomplete xfer (status: 0x20, dev addr: 0x10)`). No kernel
 driver owns `0x10`. Apple MFi coprocessors use `0x10`/`0x11` and NACK while
 asleep, so the retry pattern fits; doc 18 already says `libtclink` talks to the
-MFi chip over `/dev/i2c-%d` (`tclink_setMfiInfo(int bus, int addr)`). So the MFi
+MFi chip over `/dev/i2c-%d` (`tclink_setMfiInfo(int bus, int addr)`). (**Corrected (doc 29 §15.1):** `libtclink`
+only forwards bus/address over TcRPC; the I2C I/O is `libCoreUtils` `_DoI2C` inside `tclink`, and `sdvcam`'s CIT
+test `IsMfiFound` hard-codes `/dev/i2c-2`.) So the MFi
 chip is probably on i2c-2 (twi2) at `0x10`, sharing the bus with the RTC.
 Confirm with `/proc/<tclink>/fd` (needs-runtime; partly answered in doc 29 §10: no process holds `/dev/i2c-*` without a phone session). Plain reads/probes of `0x10`
 are harmless; **never write** to it: it is the per-unit Apple authentication
@@ -699,7 +701,7 @@ Original claims, for the record:
 - [ ] Validate reading the UI layer framebuffer from DRAM via `/dev/mem` plus `MEM_GETADR` (section 7)
 - [ ] Whether `sdvcam` uses G2D per frame (section 4)
 - [ ] `/proc/net/rtl8733bs/wlan0/*` exact paths for RSSI / PHY rate (section 11) — partly answered, doc 29 §8: entries include `rx_signal`, `linked_info_dump`, `sta_tp_info`, `trx_info`, `rate_ctl`; contents not read.
-- [ ] Confirm the MFi chip on i2c-2 `0x10` via `ls -l /proc/<tclink>/fd` or the `tclink_setMfiInfo` arguments (section 9) — partly answered, doc 29 §10: no process holds `/dev/i2c-*` without a phone session; during a session still open.
+- [ ] Confirm the MFi chip on i2c-2 `0x10` via `ls -l /proc/<tclink>/fd` or the `tclink_setMfiInfo` arguments (section 9) — partly answered, doc 29 §10 and §15.1: no process holds `/dev/i2c-*` without a phone session; statically the I/O is in `tclink` (`libCoreUtils`), the CIT test uses i2c-2, and the address is 0x10/0x11; the live fd during a session is still open.
 - [ ] Correlate `sdvcam` call sites with GT9xx ioctls 0xC0046700/01/03/06-08 and DA380 ioctl pairing (section 6)
 - [ ] Which `soc_info` command `sdvcam` issues and what consumes the chip ID (section 7)
 - [ ] Userspace consumer of the `iap` gadget function, and whether stock firmware ever enables device-mode iAP (section 8) — partly answered, doc 29 §5: `/dev/ly_iap` does not exist on the running unit.

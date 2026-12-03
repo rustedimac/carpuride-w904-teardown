@@ -80,7 +80,7 @@ Taken from `/proc/net/tcp`, `/proc/net/tcp6` and `/proc/net/udp`, with each sock
 | 5037, 5555 | TCP | `adbd` | from the owner's overlay hooks, not stock | [live] |
 | 4334 | TCP | `tclink` | | [live] |
 | 7000 | TCP (IPv4 and IPv6) | `tclink` | | [live] |
-| 3721 | UDP | `tclink` | not named in docs 26/27; purpose not identified | [live] |
+| 3721 | UDP | `tclink` | Apple CoreUtils DebugIPC agent (multicast 232.5.15.73), bound to all interfaces; see §15.2 | [live] |
 | 5353, plus one ephemeral port | UDP | `mdnsd` | | [live] |
 | 67 | UDP | `udhcpd` | DHCP server | [live] |
 | two ephemeral ports | UDP (connected) | not identified | | [live] |
@@ -197,6 +197,7 @@ is world-readable.
 With no phone session active, **no process held any `/dev/i2c-*` open** [live]. Doc 21 section 9 places the MFi chip
 on i2c-2 at `0x10` (inferred from boot-time NACKs) and expects `tclink` to open it. Whether `tclink` or `sdvcam` opens
 the bus during a CarPlay session is still open: it needs a look at `/proc/<pid>/fd` while a session is up.
+Statically it is `tclink` (via `libtccp` and `libCoreUtils`); `sdvcam` only passes bus and address, see §15.1.
 
 ## 11. Bluetooth IPC as seen in the log
 
@@ -273,6 +274,7 @@ Docs 01-18 are not edited (house rule); their rows are recorded here only. In do
 | 21 §12-13 | BD_ADDR comes from the RTL8733BS BT eFuse (inferred) | Serial-derived: address bytes 2-5 = first 4 bytes of `sunxi_serial` (doc 24's `GetSerialBtAddr`) | 9 |
 | 24 §3.4 | `GetSerialBtAddr` leaves BD_ADDR bytes 0-1 at zero | Bytes 0-1 are non-zero live; a prefix is applied somewhere (not traced) | 9 |
 | 27 §1 (first table row) | Key list of the generated `hostapd.conf` | Incomplete: the live file also has `dtim_period`, `ignore_broadcast_ssid`, `wpa_key_mgmt`, `wpa_pairwise`, `rsn_pairwise`, `wpa_group_rekey` and the 802.11u interworking keys (refinement, not a contradiction) | 8 |
+| 18, 21 §9 | `libtclink` talks to the MFi chip over `/dev/i2c-%d` | `libtclink.so` has no I2C code; the I/O is in `libCoreUtils` inside `tclink`, and `sdvcam`'s `/dev/i2c-%d` is the CIT test | 15.1 |
 | 18 §2 | `sdvcam` opens `/dev/transform`, so every frame is rotated; `/dev/googlevp9_dev` is a decoder it drives | Neither node exists (confirms doc 21 C4) | 5 |
 | 18 §4 | `leds/bt_sink_en`, `bt_source_en` exist and `bt_source_en` arms BT-source mode | Neither LED exists; the list is `ahd_pwr_en`, `aux_en`, `bt_en`, `spk_en`, `vcc_sec2_en`, `wlan_en` (confirms doc 21 C5) | 5 |
 | 18 §4 | `/tmp/event/*` are Unix-domain sockets | The `btssinklink_cmd` endpoints are named pipes; only `unix.domain` is a socket (confirms doc 26) | 3 |
@@ -292,7 +294,7 @@ layout with no BD_ADDR entry (doc 21 §12); `/etc/bts_sink.tlv` on the overlay (
 | 21 §12 item 4 (inline) | `bt_sink_en`/`bt_source_en` absent | Absent (§5) | settled |
 | 21 | `watchdog0` `bootstatus`, `timeout`, `timeleft`; compare after a watchdog reboot | `timeout` 10, `bootstatus` 0, no `timeleft`; the comparison after a watchdog reboot needs one (§2) | partly settled |
 | 21 | `/proc/net/rtl8733bs/wlan0/*` paths for RSSI / PHY rate | Directory exists with `rx_signal`, `linked_info_dump`, `sta_tp_info`, `trx_info`, `rate_ctl`; contents not read (§8) | partly settled |
-| 21 | MFi chip on i2c-2 `0x10` via `/proc/<tclink>/fd` | No process holds `/dev/i2c-*` without a phone session; during a session still open (§10) | partly settled |
+| 21 | MFi chip on i2c-2 `0x10` via `/proc/<tclink>/fd` | No process holds `/dev/i2c-*` without a phone session (§10). Statically the I/O is in `tclink` (`libCoreUtils` `_DoI2C`), and the CIT test hard-codes i2c-2 (§15.1); the live fd during a session is still open | partly settled |
 | 21 | Userspace consumer of the `iap` gadget function | `/dev/ly_iap` does not exist on the running unit (§5) | partly settled |
 | 22 | Which hotplug handler mounts SD/USB (C4) | Kernel hotplug helper is empty, so `mdev` is not the helper at run time; the actual mounter was not observed (§6) | partly settled |
 | 22 | Where the live hostapd passphrase originates | File is generated at boot into `/var/run/hostapd/` and has a `wpa_passphrase` key; value and origin not checked (§8) | partly settled |
@@ -352,7 +354,8 @@ Everything below needs the unit changed in some way, so it was out of scope for 
   `[fel_key]` (doc 20 checklist).
 
 **An active CarPlay session (or call, or media playback).**
-- Which process opens the MFi i2c bus (doc 21 section 9).
+- Confirming live that `tclink` opens `/dev/i2c-2` (statically settled, §15.1).
+- What the DebugIPC agent on UDP 3721 answers, and whether it needs authentication (§15.2; needs a probe packet).
 - Listeners with a phone connected, including 24465 and any HTTP port (doc 26, doc 27).
 - Whether the Wi-Fi information frame appears in the SPP_WRITE log (doc 28); the source of the repeated
   `SPP_CONNECT id:5` lines (doc 26 C8).
@@ -361,3 +364,61 @@ Everything below needs the unit changed in some way, so it was out of scope for 
 
 Some read-only checks from the earlier checklists were not part of this round either, for example `/proc/<tclink>/maps`
 (doc 25), the `soc_info` commands 0, 1 and 6 (doc 21) and the `otadata` read (doc 22). They need no change on the unit.
+
+## 15. Static follow-ups (same day, from the gap-filled dumps)
+
+Three questions raised by the live checks were answered from the Ghidra dumps (private repo `research/ghidra-v2/`,
+which now includes `tclink`, `tc_daemon`, `udev_handler` and `libtclink.so`) and from the shipped libraries. No change
+was made on the unit.
+
+### 15.1 Which process talks to the MFi chip [static]
+
+The MFi I/O runs **inside the `tclink` process**. `sdvcam` only supplies the bus and address.
+
+```
+sdvcam  LinkTcV2::doInit (0x36b5e4)
+   tclink_setMfiInfo(bus, addr)        addr = configured value if 0x10 or 0x11,
+                                       otherwise 0x10 when a bus is set, else 0x11
+libtclink.so (RPC client, needs only libtclog + libtcrpc)
+   Client::cacheMfiInfo, then a queued task ->
+   TcLinkCmdPresenter::setMfiInfo (0x2b1c8): TcRPC call, method 3, args (bus, addr)
+tclink process (DT_NEEDED: libtccp, libAirPlay, libCoreUtils, ...)
+   libtccp.so   carplay_setMFIInfo -> MFIPlatform_SetI2cAdress
+   libCoreUtils.so  MFiPlatform_Initialize / CopyCertificate / CreateSignature,
+                    _DoI2C on "/dev/i2c-%d"
+```
+
+- The only other `/dev/i2c-%d` user is `sdvcam`'s factory test, `CitPresenter::IsMfiFound` (0x8c5f0, CIT menu). It opens
+  **`/dev/i2c-2`**, sets the slave address (`ioctl` 0x703 = `I2C_SLAVE`), and reads registers 0x04 and 0x4E. On Apple's
+  coprocessor those are the device-version and serial-number registers. This is a presence check, not authentication.
+  The hard-coded bus 2 agrees with doc 21 section 9 (MFi on i2c-2).
+- The MFi certificate seen in the SPP log (section 11.3) therefore comes from `tclink`. `libtccp` reads it via
+  `MFiPlatform_CopyCertificate`, and the frames travel `tclink` -> `sdvcam` -> `bts_daemon` (doc 26 section 6.1).
+- **Correction:** docs 18 and 21 said `libtclink` talks to the chip over `/dev/i2c-%d`. `libtclink.so` has no I2C code;
+  the strings are in `sdvcam` (CIT test) and `libCoreUtils.so` (the real path).
+- Still open, live: confirm `/proc/<tclink>/fd` shows `/dev/i2c-2` during a session (opens may be short-lived).
+
+### 15.2 UDP 3721 is Apple CoreUtils DebugIPC [static + live]
+
+- `libCoreUtils.so` `_IPCAgent_Start` (0x62f18) calls `ServerSocketOpen(AF_INET, ..., IPPROTO_UDP, 3721)` and then
+  `SocketJoinMulticast` with group **232.5.15.73** (constant at 0x632d0).
+- The agent belongs to CoreUtils' **DebugIPC** (`DebugIPC_EnsureInitialized`, `DebugIPC_Perform*`,
+  `DebugIPC_LogControl`, all built on `IPCAgent_Create` / `SetMessageHandler` / `Perform`). `libAirPlay.so` imports
+  `DebugIPC_EnsureInitialized` and `LogControl`, which is how it ends up running inside `tclink`.
+- Live (section 4), the socket is bound to **0.0.0.0:3721**, so it is reachable from any client on the unit's hotspot,
+  not only from loopback.
+- In Apple's CoreUtils, DebugIPC is the remote channel for debug tooling: log-level control and state ("show") queries.
+  What this build answers, and whether it accepts requests without authentication, was **not tested**. A probe would
+  mean sending packets to the service. That is an interaction, not a passive read, so it is left as an open item.
+
+### 15.3 Bluetooth address bytes 0-1 [static, partly]
+
+- `BtsManager::GetSerialBtAddr` (0x1a864) converts the first 8 hex characters of `sunxi_serial` and writes exactly four
+  bytes, at offsets 2-5 of the buffer at `BtsManager+0x2c0`. Bytes 0-1 are not written there.
+- The constructor (0x1ed78) then adds 1 to byte 5 when the config flag at `config[100]` is 0 (the source role, doc 24)
+  and calls `hci_set_bd_addr` (0x6bd80). That copies the 6 bytes into BTstack's HCI state and sets a "custom address"
+  flag. BTstack's init state 0x12 logs `Set Public BD ADDR to %s` (BTstack's own log, not logcat) and sends the
+  address through the chipset driver.
+- No write to bytes 0-1 was found in the constructor or the setter, yet they are non-zero live (section 9). Their
+  origin (left-over object memory, the chipset command, or controller behaviour) is **not traced**. On this unit the
+  role flag was non-zero, since bytes 2-5 matched the serial without the +1.
