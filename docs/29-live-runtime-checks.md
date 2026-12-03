@@ -12,8 +12,9 @@ Evidence labels: **[live]** seen directly on the unit; **[live, inferred]** reas
 seen directly; **[absence]** something looked for and not found in one sample (a single state of the unit or a single
 log buffer), which is weaker than proof that it never happens.
 
-No MAC or Bluetooth address bytes, SSID, passphrase, Bluetooth name suffix, phone name or serial number appear here.
-Placeholders such as `XX:XX:XX:XX:XX:XX` and `<phone name>` stand in for them.
+No MAC or Bluetooth address bytes, per-unit SSID suffix, Bluetooth name suffix, phone name, serial number or other
+per-unit value appears here. Placeholders such as `XX:XX:XX:XX:XX:XX` and `<phone name>` stand in for them.
+**Vendor default credentials (identical on every unit) are published on purpose**, as a security finding (§19).
 
 ## 1. Processes and mounts
 
@@ -161,8 +162,8 @@ Recorded values:
 - **Security note [live].** The generated file is world-readable (0644), so any local process can read the hotspot
   passphrase. Everything of interest runs as root on this unit, so in practice this adds little, but it matters for
   any added non-root service.
-- Where the passphrase value comes from (compiled-in literal, setting or derived; doc 27 section 1, doc 22 section 8)
-  was not checked; the value was deliberately not read out.
+- Where the passphrase value comes from (doc 27 section 1, doc 22 section 8): settled later, §19. It is the
+  compiled-in vendor default `12345678`.
 
 **Addressing [live].** `wlan0` is 192.168.43.1/24. DHCP is `udhcpd /etc/udhcpd.conf`, the NET_AP row of doc 27
 section 1. Which projection mode "owns" 192.168.43.x (doc 27 conflict 2) is not decided by this.
@@ -309,7 +310,7 @@ layout with no BD_ADDR entry (doc 21 §12); `/etc/bts_sink.tlv` on the overlay (
 | 26 | `ls -l /tmp/event`: FIFOs 0666 and roles | Mode is 0644, not 0666 (corrected); both FIFOs held by both daemons, fd access modes not read (§3) | partly settled |
 | 26 | READY gating (`Command size:` after READY) | Confirmed 3 times (N = 4, 3, 3); whether anything else opens the gate not tested (§11.2) | settled |
 | 26 | Which hot-plug helper wins at boot (`/proc/sys/kernel/hotplug`) | Empty after boot; the udisk/hdmi/cvbs/usb2host/ts and `vin-hotplug` parts not checked (§6) | partly settled |
-| 27 | Live `hostapd.conf`: which value feeds `wpa_passphrase` | Key present; value deliberately not read or compared (§8) | partly settled |
+| 27 | Live `hostapd.conf`: which value feeds `wpa_passphrase` | Compiled-in vendor default `12345678` (§19) | settled |
 | 27 | Does `EyeseeLinux::HttpServer` bind a port | No HTTP listener on any web port, stock config, no phone connected (§4) | settled |
 | 27 | Conflicts 1 and 2 (hostapd config source; owner of 192.168.43.x) | Running file is 5 GHz ch 36, not a verbatim copy of the 2.4 GHz template; 192.168.43.1/24 with `/etc/udhcpd.conf`; mode ownership not decided (§8) | partly settled |
 | 28 | Saved logcat holds the iAP2 frames | SPP payloads (iAP2 link packets, MFi certificate) are in the live buffer; the Wi-Fi information frame not identified; TF-card copies not checked (§11.3) | partly settled |
@@ -521,7 +522,7 @@ through the `tc_daemon` FIFO (§18.1), and the flag was removed afterwards.
   `ap_ssid_ not set yet` line appeared: the AP data is in place before the first attempt.
 - **Security note [live]:** with the flag set, `apOpen` writes the hotspot **SSID and WPA passphrase in plaintext** to
   logcat (`ap_ssid_=… ap_psk_=…`); the logged value matches the running `hostapd` passphrase. Anyone collecting
-  logcat from a unit with this flag set gets the Wi-Fi key. (Value not reproduced here.)
+  logcat from a unit with this flag set gets the Wi-Fi key, which is in any case the vendor default (§19).
 
 ### 17.5 Not done, on purpose
 
@@ -596,3 +597,30 @@ The result did not depend on closing the writer, and STOP_SCAN sent 40 s after s
   `adbd` at 22.7 s. Unless the kernel feeds the watchdog itself (untested), init hooks that delay `sdvcam` past about
   16.7 s of uptime would trigger a reset loop.
 - `otadata` (§17.2) is **unchanged across the watchdog reboot** (hash compared on the unit).
+
+## 19. Vendor default credentials [static + live]
+
+Published as a security finding. These values are compiled into or shipped with the stock firmware, are identical on
+every unit, and were confirmed unchanged on the test unit. Per-unit values (SSID suffix, MACs, chip IDs, `otadata`,
+pairing records) stay unpublished.
+
+| Credential | Value | Where | Notes |
+|---|---|---|---|
+| Hotspot WPA2 passphrase (CarPlay, AirPlay, EVELink modes) | `12345678` | literal in `sdvcam` `CastPresenter::SwitchNet` (0x6e6d0, string at file offset 0x459591), written to `/var/run/hostapd/hostapd.conf` by `SoftApController::EnableSoftApStoneCfg` (0xe5944) | Assigned on every soft-AP path; only the SSID comes from settings. Not user-changeable. Live config matches. |
+| RTSP-mode hotspot passphrase | `12345678` | `wifiap_rtsp_pwd` default in `/usr/share/minigui/res/data/setting.lua`; copied to `/data/setting.lua` | Unchanged on the test unit. |
+| Stale hostapd template passphrase | `88888888` | `/etc/hostapd.conf` (squashfs) | Not used at run time (the live file is generated), but ships in every image. |
+| Root password hash, `/etc/passwd` | `$1$xvD2MFQL$mJLupzaSgmoFwggj1q6HC1` (MD5-crypt) | squashfs, same live | Guards `/bin/login` on the serial console (`ttyS0::respawn:/sbin/getty -n -L ttyS0 115200`). Not cracked: common defaults (empty, `root`, `admin`, `12345678`, `88888888`, `allwinner`, `tina` and others) do not match. |
+| Root password hash, `/etc/shadow` | `91rMiZzGliXHM` (DES-crypt, at most 8 significant characters) | squashfs, same live | busybox uses the `/etc/passwd` hash when that field is not `x`, so this one is probably unused [inferred]. |
+
+Impact:
+
+- **Anyone in Wi-Fi range can join the hotspot** with the default passphrase. The SSID is broadcast and its prefix is
+  fixed per mode (`CarLink-`, `Airplay-`, `EveLink-`, `Carpuride_wifi-` plus a per-unit suffix). A client on the
+  hotspot reaches every listener in §4/§16.3, including AirPlay on TCP 7000.
+- In the stock image no adbd is running (the adb on this unit is an owner-added overlay hook), so joining the hotspot
+  does not by itself give a shell. It does expose the CarPlay/AirPlay surface and the phone's session traffic
+  endpoints to anyone nearby.
+- The passphrase is also sent to the phone over iAP2 (doc 28, logged in hex by `bts_daemon`) and, with
+  `/etc/flag_tclink_log`, logged in plaintext by `tclink` (§17.4).
+- No hard-coded API keys or tokens were found in `sdvcam`, `tclink`, `bts_daemon`, `tc_daemon` or `libtclink.so`
+  (string search for key/secret/token/password patterns).

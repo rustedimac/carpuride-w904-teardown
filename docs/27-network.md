@@ -31,8 +31,9 @@ Confidence tags: **static** (read directly from the image), **inferred** (reason
 - SSID keys live in the settings Lua (`setting.lua` / `cast_config.lua`, read by the cast config reader at
   0x72bcc); `softap_channel` comes from the same place. (static)
 - For the CarPlay, AirPlay and evelink modes the passphrase argument is a **string literal compiled into
-  `sdvcam`** (short, all digits, identical on every unit; value withheld), not a per-unit setting. Only RTSP
-  reads a passphrase key. Basis is the argument position in `SwitchNet`. (**inferred**)
+  `sdvcam`**: **`12345678`**, identical on every unit, not a per-unit setting and not user-changeable. Only RTSP
+  reads a passphrase key, and its stock default is the same `12345678`. Confirmed in `CastPresenter::SwitchNet`
+  (0x6e6d0), which assigns the literal on every soft-AP path, and live (doc 29 §19). (**static + live**)
 - The phone learns the credentials over iAP2 (doc 14), so the user never types them.
 
 ### DHCP templates on disk
@@ -145,7 +146,7 @@ needs-disassembly) (Live, no phone connected: no HTTP listener on any web port, 
 
 ## Needs-runtime checklist
 
-- [ ] Read the live `/var/run/hostapd/hostapd.conf` to confirm which value feeds `wpa_passphrase` for each mode (do not copy the value out). — partly answered, doc 29 §8: file read for the current hotspot mode (keys and non-secret values recorded); the passphrase value was not read or compared.
+- [x] Read the live `/var/run/hostapd/hostapd.conf` to confirm which value feeds `wpa_passphrase` for each mode. **Settled, doc 29 §19:** the compiled-in vendor default `12345678`. — partly answered, doc 29 §8: file read for the current hotspot mode (keys and non-secret values recorded); the passphrase value was not read or compared.
 - [ ] Find the code path that selects `airplay_eve_udhcpd.conf` (192.168.8.x) over `airplay_udhcpd.conf` (192.168.10.x).
 - [ ] Confirm whether `/etc/dnsmasq.conf` is truly unreachable (for example a build variant that ships a `dnsmasq` binary).
 - [ ] Capture mDNS from another device on your own unit's AP and see which of `_airport`, `_http`, `_mfi-config`, `_hap` are actually registered.
