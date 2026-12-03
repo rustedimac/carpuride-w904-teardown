@@ -667,7 +667,17 @@ Nothing in docs 01-18 was edited. For the maintainer:
 
 ## Conflicts for review
 
-Both claims are kept; none is resolved here.
+**Resolved 2026-12-03** (from the device tree, init scripts, the stock flash dump and existing captures):
+
+| # | Verdict | Evidence |
+|---|---|---|
+| X1 | **twi0 = 400 kHz.** "100 kHz" was a slip (twi2 is the 100 kHz bus). twi1 = 200 kHz. | DTS `twi@0x05002000` `clock-frequency = <0x61a80>` (400000); twi1 `0x30d40`, twi2 `0x186a0`. [static] |
+| X2 | **Touch INT = PL6 (gpio 358), RESET = PL7**, on the R-PIO controller; the touch controller is on twi1. "PL11" read the bank number (0x0b = L) as the pin. | DTS `ctp_int_port = <… 0x0b 0x06 …>`, `ctp_reset_port = <… 0x0b 0x07 …>`; dmesg `irq_gpio_number:358` (= 11×32+6), `twi_id:1`. [static, confirmed by capture] |
+| X3 | **Both right: 16 s at kernel probe, 10 s once `sdvcam` runs** (fed every 3 s). | dmesg `Watchdog enabled (timeout=16 sec…)`; logcat `recheck timeout: 10`; doc 23, conflict 1. [static, confirmed by capture] |
+| X4 | **Claim A.** `rtl8733bs` is loaded by `ap_ctrl.sh <chip> load` (`insmod`), started from `sdvcam`, at about 8.7 s, not by `S00mpp`. `/etc/modules.d/net-rtl8733bs` is unused: nothing in `inittab` or the init scripts runs `kmodloader`. | `S00mpp` insmod list has no Wi-Fi driver; `ap_ctrl.sh` `load)` case runs `insmod`; sdvcam holds the `ap_ctrl.sh %s load` / `unload` strings (call site not traced). [static; sdvcam caller inferred] |
+| X5 | **Both compatible: a stale copy.** The `hsqs` at `0x370000` is an older rootfs head left in the unused tail of the `boot` partition; the live rootfs starts at `0x380000` and nothing reads `0x370000`. | The two 64 KiB blocks at `0x370000` and `0x380000` in the stock dump both start with `hsqs` and differ in only 26 bytes (superblock fields); the partition table ends `boot` at `0x380000`. [static; "older layout" inferred] |
+
+Original claims, for the record:
 
 | # | Topic | Claim A | Claim B |
 |---|---|---|---|

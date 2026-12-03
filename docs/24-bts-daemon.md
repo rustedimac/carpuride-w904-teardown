@@ -168,7 +168,7 @@ Neither dump is part of this repo.
 
 - The TLV log (location in 3.1) contains link keys. Do not publish it or paste its records. Doc 14 already shows only masked addresses.
 - Two further w5 findings (0008, 0009; detailed in doc 28 sections 2 and 3) report that an optional HCI dump (flag file in `/etc`, output in `/tmp`) records link keys, and that SPP_WRITE logging copies iAP2 frames into logcat, where they can include hotspot credentials. Treat saved logcats from this unit as sensitive and scrub them before sharing. Mechanism only; no payloads are recorded here.
-- BD_ADDR, serial and the name suffix derive from the SoC serial (section 2, 3.4). Mask them (keep the last byte) in any report.
+- BD_ADDR, serial and the name suffix derive from the SoC serial (section 2, 3.4). Mask them completely in any report (no bytes at all, not even the vendor prefix or the last byte): use placeholders such as `XX:XX:XX:XX:XX:XX`.
 
 ## 8. IPC and debug findings (pointers)
 

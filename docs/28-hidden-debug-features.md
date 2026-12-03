@@ -19,7 +19,7 @@ dump (`sdvcam +0x...`) or function addresses (`bts_daemon 0x...`).
 | `/etc/flag_lylink_log` | legacy `lylinkapp` | Inert: the binary is absent from this build | static | sdvcam +0x4021b0, +0x402240 |
 | `/etc/flag_lylink_daemon_log` | `tc_daemon` (decides whether `lylink_daemon` output goes to `/dev/null`) | Inert: the binary is absent | static | sdvcam +0x4021cb, +0x402258 |
 | `/etc/disable_watchdog` | `tc_daemon`, next to its `/dev/watchdog` open and feed code | Probably stops `tc_daemon` feeding the hardware watchdog | inferred (branch not disassembled) | tc_daemon +0x12ac7, block at +0x12c5d |
-| `/etc/flag_watchdog` | `sdvcam`, in its ACC-loss power-down function | Separate switch for `sdvcam`'s watchdog or ACC-triggered reboot/poweroff behaviour. Direction (present = on or off) unknown | inferred | sdvcam +0x40d856, near +0x40d869 to +0x40d8a8 |
+| `/etc/flag_watchdog` | `sdvcam` `main` (0x4fc28; string at 0x4fd4c), and init script `S12app` | **Present = hardware watchdog off.** `S12app` writes `0` to `/sys/class/watchdog/watchdog0/switch`, and `main` skips arming `/dev/watchdog` (as it also does when `/etc/flag_system_log` exists). Not related to ACC power-down: the nearby `ready to poweroff.` / `acc is connected again` strings belong to other code. (Corrected 2026-12-03; was "ACC-loss function, direction unknown".) | static | `main` 0x4fc28; `S12app` line 95; doc [23](23-sdvcam.md) conflict 3 |
 | `/mnt/extsd/flag_capture`, `/mnt/udisk/flag_capture` | `sdvcam` | Probably starts dumping raw NV21 frames (`yuv440_%05d-%dx%d.nv21`) to the same mount | inferred | sdvcam +0x409928, +0x409940; paths at +0x4098b6, +0x4098d8 |
 
 Notes:
@@ -160,7 +160,7 @@ None between the findings in this area. Doc-level corrections are in section 7. 
       that `copy_system_log.sh` and `tc_debug_entry.sh` output carry the same payloads (w5 0009, inferred).
 - [ ] Determine semantics of `/etc/disable_watchdog` (present = feeding stopped?) on a bench unit with
       recovery to hand (w6 0007).
-- [ ] Determine semantics of `/etc/flag_watchdog` (present = enabled or disabled; scope of the effect) (w6 0007).
+- [x] ~~Determine semantics of `/etc/flag_watchdog`~~: present = hardware watchdog off (settled statically 2026-12-03, see the table above and doc 23 conflict 3) (w6 0007).
 - [ ] Confirm `flag_capture` on SD or USB starts raw NV21 dumps, and the file format and size (w6 0007).
 - [ ] Locate the UI setting that touches the four `*_log` flags (w6 0007, unresolved).
 - [ ] Confirm `tc_debug_entry.sh` runs on the live unit and stops on SD removal (w6 0008, not executed).
