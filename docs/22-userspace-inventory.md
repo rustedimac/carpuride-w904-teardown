@@ -305,7 +305,7 @@ hot-restartable" holds for the stock boot, but see section 7.
 
 ## 10. Needs-runtime checklist
 
-- [ ] Read `/sys/bus/spi/devices/spi0.0/otadata` (read-only, copy to a file) before and after a boot; see whether it changes, and map it to a flash offset against the doc 02 backup (section 6).
+- [ ] Read `/sys/bus/spi/devices/spi0.0/otadata` (read-only, copy to a file) before and after a boot; see whether it changes, and map it to a flash offset against the doc 02 backup (section 6). — partly answered, doc 29 §17.2: the attribute returns 20 bytes that occur nowhere in the live 16 MiB main array or the doc 02 backup, so there is no flash offset to map; likely OTP/security registers (inferred). The before/after-boot comparison is still open.
 - [ ] Confirm `tca` only reads `otadata` on an activated unit and does not format `mmcblk0boot1` (section 6, inferred).
 - [ ] On a test unit with FEL recovery ready, delete `libtcauto`/`libtccast` (no stub) to confirm tclink fails to load and CarPlay does not come up (section 4, resolves C1).
 - [ ] Place a `tclink/tclink.sh` on an SD card with and without a `#!/bin/sh` line and confirm it runs as root (ENOEXEC fallback) (section 5).

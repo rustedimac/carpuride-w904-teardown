@@ -467,3 +467,55 @@ The owner's phone was connected over **wireless CarPlay** (it joined the hotspot
 | 5037, 5555 | TCP | all | `adbd` | overlay hook, not stock |
 
 Still nothing on 24465 and no HTTP server, with a phone connected too.
+
+## 17. Third round (same day)
+
+Read-only except §17.4, which created one vendor debug flag file. Nothing that restarts a daemon or reboots the unit
+was done while a CarPlay session was in use.
+
+### 17.1 Libraries mapped in `tclink` [live]
+
+`libAirPlay`, `libtccp`, `libtcap`, `libtcauto` and `libtccast` are all mapped in the running `tclink` (two segments
+each, code and data), so the whole projection stack is loaded at startup. This settles doc 25 C1/C2.
+
+### 17.2 `otadata` is not in the main flash array [live]
+
+- `spi0.0` is bound to the stock `m25p80` driver. The vendor added sysfs attributes `cid`, `otadata`, `hardver`,
+  `detect`, `force_ro` and `force_rw`.
+- `otadata` reads back **20 bytes** (sysfs reports the usual 4096 as the size). `cid` is 33 printable characters;
+  `hardver` and `detect` are 2 bytes each. Values are per-unit licence material and are not published.
+- The whole live flash was read through the read-only mtd block devices (7 partitions, exactly 16 MiB). The 20 bytes
+  occur **nowhere** in it, not even their first 6 bytes, and not in the doc 02 backup either. They are also not
+  `cid` itself, nor its MD5 or SHA-1.
+- So `otadata` is stored outside the main array, or computed by the driver. The most likely store is the NOR chip's
+  OTP/security registers [inferred]. Practical consequence: **a full-image backup and restore (doc 02) does not
+  carry `otadata`**. If `tca`'s licence state lives there (doc 22 section 6), it stays with the physical chip.
+- Still open: whether the value changes across a boot, and the driver code behind the attribute (the kernel image
+  was not decompiled for this).
+- The private copies of the flash read were deleted after the search.
+
+### 17.3 Wi-Fi statistics with stations associated [live]
+
+- `rx_signal`: one reading for the interface: `rssi` in dBm (-46 at the time), `signal_strength` and `signal_qual`.
+- `sta_tp_info`: one block per associated station (`mac_id`), with `tx_rate` and `rx_rate` (both MCS7 here, a single
+  stream 802.11n rate), `rssi` as a percentage, and current and smoothed throughput in kbit/s. This is the
+  per-station source for RSSI and PHY rate.
+- `trx_info`: WMM EDCA parameters and queue/buffer counters. `rate_ctl`: only prints `RA`.
+- Two stations were associated: the phone (about 0.9 Mbit/s from phone to unit during idle CarPlay) and the adb host.
+
+### 17.4 `/etc/flag_tclink_log` armed (pending)
+
+The flag was created (empty file) after reading the code paths in docs 25 and 28. `sdvcam` itself creates and removes
+the same file from its menu, so this is a vendor debug toggle. `tclink` reads it at startup, so it takes effect at the
+next CarPlay session. The goal is doc 25's open item: the `ap_ssid_` / `bt_local_addr_` gate messages and their order.
+Results, and removal of the flag, follow in a later update.
+
+### 17.5 Not done, on purpose
+
+- `btstack_hcidump`: the dump would contain the phone's Bluetooth link keys in plaintext.
+- IPC injection, re-pairing, forget-all: these would drop or unpair the owner's phone.
+- Boot, env or overlay corruption: brick risk. UART: owner's choice.
+- `soc_info` ioctls 0, 1 and 6: nothing on the unit can issue an ioctl (no Python; busybox has no ioctl applet), and
+  building a tool would mean pushing a cross-compiled binary. Left open.
+- Watchdog-reboot and daemon-restart items: reversible, but they interrupt the unit, so they wait for a time when it
+  is not in use.

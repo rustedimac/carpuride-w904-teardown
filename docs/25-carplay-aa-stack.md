@@ -115,7 +115,7 @@ dlopen note (C1); docs 06/10 description of `libtccast` (C3).
 
 ## 6. Needs-runtime checklist
 
-- [ ] Confirm on a live unit, from `/proc/<pid>/maps` of `tclink`, that `libAirPlay`, `libtccp`, `libtcap`, `libtcauto` and `libtccast` are all mapped at startup (settles C1/C2).
+- [x] Confirm on a live unit, from `/proc/<pid>/maps` of `tclink`, that `libAirPlay`, `libtccp`, `libtcap`, `libtcauto` and `libtccast` are all mapped at startup (settles C1/C2). — **settled live 2026-12-03, doc 29 §17.1:** all five are mapped in the running `tclink` (2 segments each).
 - [ ] Check `readelf -d` of both `/usr/bin/tclink` and `libtclink` to see which one carries the plugin `DT_NEEDED` entries (C2).
 - [ ] Boot once with `libtcauto.so` / `libtccast.so` moved aside and record whether `tclink` starts (only after the link graph is confirmed).
 - [ ] Touch `/etc/flag_tclink_log`, start wireless CarPlay, and capture the `ap_ssid_` / `bt_local_addr_` messages and the order of events.
