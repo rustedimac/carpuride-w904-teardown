@@ -98,7 +98,10 @@ network-facing binary, an attack surface at odds with the de-telemetry goal.)
   (geometry is hard-coded in `sdvcam`). `layout_manager` now regenerates
   `launcher_view.lua` from the pristine `/squashfs` copy, **dropping the blocks** of tiles
   marked `hide` (Settings is refused; a result without it is never written). It does
-  nothing unless `carpuride_layout.conf` is on the card, so hand-made layouts survive.
+  nothing unless `carpuride_layout.conf` is on the card, so hand-made layouts survive,
+  and also nothing while the phone switch is installed (`/data/btswitch/tile.conf`
+  present): its touch reader taps a fixed area, which a rebuilt layout would put over a
+  different tile.
   Tested on-unit in a RAM sandbox (incl. CRLF conf lines and idempotent re-runs).
   `apply.sh` Edit 1 (repack path) removes blocks the same way, so in a repacked image
   its result *is* the `/squashfs` original `layout_manager` rebuilds from: build-time

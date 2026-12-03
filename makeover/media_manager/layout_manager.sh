@@ -19,6 +19,11 @@
 # on the card means "this card owns the layout" and replaces any hand-made one.
 #
 # Settings is PROTECTED and can never be hidden (it's the only way back into the menus).
+#
+# Does nothing while the phone switch (makeover/phone_switch) is installed: it owns the
+# home layout, and its touch reader taps a fixed screen area (/data/btswitch/tile.conf).
+# Rebuilding from stock would drop its "Switch to ..." tile and put a different tile
+# under that area, so tapping that tile would switch phones. Uninstall phone_switch first.
 # Run by /etc/init.d/S11media before sdvcam (SD_ROOT = where it mounted the card).
 # Paths overridable by env (for offline testing).
 SD_ROOT="${SD_ROOT:-/mnt/extsd}"
@@ -26,6 +31,7 @@ CONF="${LM_CONF:-$SD_ROOT/carpuride_layout.conf}"
 DEST="${LM_DEST:-/usr/share/minigui/res/data/launcher_view.lua}"
 BASE="${LM_BASE:-/squashfs/usr/share/minigui/res/data/launcher_view.lua}"
 MARK="${LM_MARK:-/usr/share/minigui/res/data/.layout_managed}"   # tells uninstall we own it
+BTSWITCH_TILE="${LM_BTSWITCH_TILE:-/data/btswitch/tile.conf}"     # phone_switch's tap area
 LOG="${LM_LOG:-/tmp/sound_manager.log}"
 PROTECT="launcher_setting"     # never hide this tile's name
 # friendly name : the launcher_view.lua "name" value
@@ -37,6 +43,10 @@ playback:launcher_playback settings:launcher_setting"
 log() { echo "$*" >> "$LOG" 2>/dev/null || true; }
 
 [ -f "$CONF" ] || exit 0           # no layout config on the card -> leave layout alone
+if [ -f "$BTSWITCH_TILE" ]; then   # phone_switch owns the layout (see header)
+    log "layout: skipped - phone_switch is installed ($BTSWITCH_TILE); uninstall phone_switch first to use carpuride_layout.conf"
+    exit 0
+fi
 [ -f "$BASE" ] || { log "layout: no stock launcher_view.lua at $BASE"; exit 0; }
 
 # friendly directives -> space-padded list of raw names to drop

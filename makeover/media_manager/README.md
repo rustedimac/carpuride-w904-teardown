@@ -85,6 +85,9 @@ refuses it). Each boot the home screen is rebuilt from the stock file with the h
 tiles' blocks removed, so deleting a `hide` line brings the tile back.
 **No `carpuride_layout.conf` on the card = layout left alone** (a hand-edited
 `launcher_view.lua` is kept); with one, the card's layout replaces it.
+**Not while the phone switch is installed** ([`../phone_switch/`](../phone_switch/)): it
+owns the home layout and taps a fixed screen area, so the conf is ignored (logged) until
+phone_switch is uninstalled.
 
 **What config can't do** (grid behaviour verified on hardware by the device agent; full
 model in docs/18 §9 on the `worktree-adb-dtb-patch` branch):
