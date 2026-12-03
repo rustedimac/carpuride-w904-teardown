@@ -12,7 +12,7 @@ Confidence tags: **static** (read from the binary), **inferred** (reasoned from 
 | NEEDED: `liblog.so`, `libasound.so.2`, `libstdc++.so.6`, `libgcc_s.so.1`, `libc.so`. | static | `.dynamic` |
 | Vendor C++ layer: `BtsManager.cpp`, `BtsLinkSevice.cpp` (sic), `BtsA2dpSink*`/`BtsA2dpSource*`, `BtsHfpHf*`/`BtsHfpAg*` (plus Acall/Aplay/Arecord managers), `main.cpp`. | static | source-path strings `0xb8776`-`0xd0200` |
 | Shared IPC library compiled in: `ipc/IPCLinkPipe.cpp`, `IPCLinkSocket.cpp`, `datalink/IPCLinkCmdDataLink.cpp`, `IPCLinkFlowDataLink.cpp`, `parser/IPCLinkParserBase.cpp`, `utils/IPCThread.cpp`, `IPCMessageQueue.cpp`. | static | source-path strings; vtables `_ZTV13BtsLinkSevice` `0xe5354`, `_ZTV18IPCLinkCmdDataLink` `0xe54bc`, `_ZTV11IPCLinkPipe` `0xe556c` |
-| A LuaConfig helper with embedded Lua reads `/usr/share/minigui/res/data/voice3a_config.lua` (the "3A" file in [17](17-hidden-features.md)). | static | path string |
+| A LuaConfig helper with embedded Lua reads `/usr/share/minigui/res/data/voice3a_config.lua` (the "3A" file in [17](17-hidden-features.md)). The interpreter is **Lua 5.1**: its VM loop `luaV_execute` is at `0x9d01c` (instruction fields `op = i & 63`, `A = (i>>6)&0xff`, `C = (i>>14)&0x1ff`, `B = i>>23`; 38-entry opcode jump table at `0xe4584`). `sdvcam` carries the same VM (doc [23](23-sdvcam.md) section 6). | static | path string; VM decode and jump table (section 6) |
 | Statically linked BTstack: hci, l2cap, rfcomm, sdp, sm, avdtp/a2dp/avrcp/hfp, `btstack_tlv_posix`, `btstack_link_key_db_tlv`, `hci_transport_h4`/`h5`, `btstack_uart_posix`, `hci_dump_posix_fs`. | static | strings and function map (section 5) |
 | Chipset code for Realtek (`RTK_EPATCH`, `/lib/firmware/bt/rtk_btconfig.txt`, `/lib/firmware/bt/bdaddr`), Broadcom and RDA `rda5876`; SBC (bluedroid), mSBC/CVSD PLC, and WebRTC AEC/NS/AGC (`voice_3a*.c`) for calls. | static | strings |
 | Chip table `glb_bt_device` at `0xe6004`, 4 entries of 0x54 bytes. `rtl8733bs` and `rtl8761b` use the H5 (3-wire) transport at 1,500,000 baud; `ap6330`/`ap6334` use H4 (115200 init, then 1,500,000). The BtsManager ctor (`0x1ed78`) picks the transport: `0x64ff4` returns the "H5" transport, `0x63bdc` returns "H4". | static | `0xe6004`, `0x64ff4`, `0x63bdc` |
@@ -149,11 +149,20 @@ Names come from `log_printf` function-name arguments, `.dynsym` and vtables.
 | `0x8d074` / `0x8d24c` / `0x8d7fc` | `Open` / `Close` / `Send` | vtable + log |
 | `0x8f378` | `IPCLinkPipe::Write` | vtable slot |
 | `0x8f664` / `0x8fe98` | `IPCLinkPipe::PipeInit` / ctor | log |
-| `0x91454` | `IPCLinkDataLinkBase::Checksum` (`~sum & 0xFF`, the same as the frame description in doc 14) | disassembly; Ghidra did not create this function |
+| `0x91454` | `IPCLinkDataLinkBase::Checksum` (`~sum & 0xFF`, the same as the frame description in doc 14) | disassembly; decompiled once the function was created (section 6) |
+| `0x9d01c` | `luaV_execute` (embedded Lua 5.1 VM) | opcode decode + 38-entry jump table (section 1, 6) |
 
 ## 6. Analysis artefact status
 
-A local headless Ghidra 12.2 dump of `bts_daemon` is complete: 3011 functions, 2422 decompiled ok, 588 thunks/externals, 1 failed (`0x9d01c`, "Bad instruction count exceeded", caused by overlapping instructions at `0xcd716`/`0xcd718`, i.e. data inside code). Code reachable only through vtables (for example the checksum at `0x91454`, stubs at `0x91480`-`0x9149c`) was not turned into functions; use a plain disassembly for those **[static]**. The dump is not part of this repo.
+A local headless Ghidra 12.2 dump of `bts_daemon` is complete: 3011 functions, 2422 decompiled ok, 588 thunks/externals, 1 failed (`0x9d01c`, "Bad instruction count exceeded", caused by overlapping instructions at `0xcd716`/`0xcd718`, i.e. data inside code). Code reachable only through vtables (for example the checksum at `0x91454`) was not turned into functions **[static]**. (`0x91480` is in that dump as a 4-byte function; only the checksum was missing.)
+
+**Second pass (2026-12-03), "v2"** **[static]**. A gap-filling pass on the saved Ghidra project closed both gaps:
+
+- **The failure was the Lua VM.** `0x9d01c` is Lua 5.1 `luaV_execute`. Its dispatch is `ldr pc, [table, op, lsl #2]` with the table address kept on the stack, so Ghidra sized the table from the 6-bit opcode mask (64 entries) and read 26 string pointers past its end; decoding those strings as code caused the overlap at `0xcd716`. Lua 5.1 has 38 opcodes: entries 0-37 at `0xe4584` all land inside the function, entry 38 onward points into `.rodata`. With a 38-entry jump-table override the function decompiles (4,936 bytes).
+- **Missing functions.** Function entries were recovered from code pointers stored in data (vtables, callback tables, init arrays; low bit selects Thumb) and from direct calls out of the new functions. Only `.text`/`.init`/`.fini` targets were accepted, because Ghidra marks `.rodata` executable here (it shares the R-X load segment) and odd string pointers otherwise decode as Thumb. All 241 recovered entries were cross-checked against an objdump listing: each is in `.text` with an instruction at the entry. Total: 3,252 functions (2,664 decompiled, 588 thunks, **0 failures**). The checksum at `0x91454` now decompiles to "sum the bytes, return the bitwise NOT", matching doc 14 and doc [26](26-ipc-protocols.md) section 5.
+- **Names.** The section 5 names were applied in the project (30 functions; 2 already had the same `.dynsym` name).
+
+Neither dump is part of this repo.
 
 ## 7. Privacy and handling notes
 
