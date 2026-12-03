@@ -1,0 +1,80 @@
+#!/bin/sh
+# S11btswitch -- runs before S12app (which starts sdvcam).
+#  1. If the watcher queued a switch ($D/next), write that address into
+#     bluetooth_sink_remote_address in /data/setting.lua. sdvcam reads it at start.
+#  2. Start btswitch-watch.sh in the background.
+# "apply" does step 1 only (used by btswitch-fast.sh, which restarts sdvcam alone).
+# Must never block or fail the boot: every step is guarded, always exits 0.
+
+D=/data/btswitch
+S=/data/setting.lua
+LOG=/tmp/btswitch.log
+
+case "$1" in
+  start|""|apply) ;;
+  stop) [ -f /tmp/btswitch-watch.pid ] && kill "$(cat /tmp/btswitch-watch.pid)" 2>/dev/null
+        [ -f /tmp/btswitch-gate.pid ] && kill "$(cat /tmp/btswitch-gate.pid)" 2>/dev/null
+        [ -f $D/btswitch-gate.sh ] && sh $D/btswitch-gate.sh clear
+        exit 0 ;;
+  *) exit 0 ;;
+esac
+
+[ -d $D ] || exit 0
+
+rm -f /tmp/btswitch.bootreason
+if [ -f $D/next ]; then
+  read -r NEW REASON < $D/next
+  rm -f $D/next
+  # tell the watcher why this boot happened (RAM only; gone after next reboot)
+  echo "$REASON" > /tmp/btswitch.bootreason
+  case "$NEW" in
+    ??:??:??:??:??:??)
+      if [ -f $S ] && grep -q '"bluetooth_sink_remote_address"' $S; then
+        cp $S $D/setting.lua.before-switch
+        sed -i "s/\(\[\"bluetooth_sink_remote_address\"\] = \"\)[^\"]*\"/\1$NEW\"/" $S
+        GOT=$(grep '"bluetooth_sink_remote_address"' $S | sed -E 's/.*= "([^"]*)".*/\1/')
+        if [ "$GOT" = "$NEW" ]; then
+          echo "$(date '+%m-%d %H:%M:%S') ${1:-start}: target set to ...${NEW#??:??:??:??:}" >> $LOG
+        else
+          cp $D/setting.lua.before-switch $S
+          echo "$(date '+%m-%d %H:%M:%S') boot: edit failed, setting.lua restored" >> $LOG
+        fi
+      fi ;;
+    *) echo "$(date '+%m-%d %H:%M:%S') boot: ignored malformed next" >> $LOG ;;
+  esac
+  sync
+fi
+
+# Tile caption = the phone the NEXT tap connects to ("Switch to <name>").
+# sdvcam reads the language file at start, and every switch restarts sdvcam.
+# Name: NAME_A/NAME_B from btswitch.conf (sanitized by the watcher), else the
+# phone's Bluetooth name from the paired list, else the address tail.
+LANGF=/usr/share/minigui/res/lang/zh-EN.xml
+LIST=/data/bluetooth_sink_device_list.lua
+bt_name() {
+  n=$(grep -E "device[0-9]+_mac\"\] = \"$1\"" $LIST 2>/dev/null | sed -E 's/.*device([0-9]+)_mac.*/\1/' | sed -n 1p)
+  [ -n "$n" ] && grep "\"device${n}_name\"" $LIST | sed -E 's/.*= "([^"]*)".*/\1/' | grep -vE '^([0-9A-Fa-f]{2}:){5}'
+}
+if [ -f $D/btswitch.conf ] && grep -q 'name="ml_switch_phone"' $LANGF; then
+  . $D/btswitch.conf
+  CUR=$(grep '"bluetooth_sink_remote_address"' $S | sed -E 's/.*= "([^"]*)".*/\1/')
+  if [ "$CUR" = "$PHONE_A" ]; then NXT=$PHONE_B; NM=$NAME_B; else NXT=$PHONE_A; NM=$NAME_A; fi
+  [ -n "$NM" ] || NM=$(bt_name "$NXT")
+  NM=$(printf '%s' "$NM" | tr -cd "A-Za-z0-9 '._-" | cut -c1-18)
+  [ -n "$NM" ] || NM="...${NXT#??:??:??:??:}"
+  CAP="Switch to $NM"
+  if ! grep -qF ">$CAP</string>" $LANGF; then   # rewrite only on change (flash wear)
+    sed -i "s|<string name=\"ml_switch_phone\">[^<]*</string>|<string name=\"ml_switch_phone\">$CAP</string>|" $LANGF
+    sync
+  fi
+fi
+
+[ "$1" = apply ] && exit 0
+
+if [ -f $D/btswitch-gate.sh ]; then   # Wi-Fi gate (only the selected phone gets CarPlay)
+  sh $D/btswitch-gate.sh </dev/null >/dev/null 2>&1 &
+fi
+if [ -x $D/btswitch-watch.sh ]; then
+  sh $D/btswitch-watch.sh </dev/null >/dev/null 2>&1 &
+fi
+exit 0

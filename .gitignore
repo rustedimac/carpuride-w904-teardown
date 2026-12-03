@@ -1,0 +1,36 @@
+# Never commit raw firmware dumps — they contain per-unit identifiers
+# (MAC, Wi-Fi calibration, SoC SID) and vendor-proprietary code.
+*.bin
+*.img
+*.squashfs
+*.dtb
+*.dts
+
+# Extracted filesystems (vendor-proprietary; make your own)
+rootfs_extracted/
+rootfs/
+extract/
+
+# Build tools pulled from source
+sunxi-tools/
+
+# OS cruft
+.DS_Store
+
+# Local agent state / git worktrees (contain machine-local absolute paths)
+.claude/
+
+# Python
+__pycache__/
+*.pyc
+
+# release build output
+makeover/dist/
+
+# Boot-splash artwork: bring your own logo, generate locally (ui/make_bootsplash.py).
+# Third-party logos (e.g. Apple's) must never be committed. *.bin above already
+# covers the flash blob.
+ui/*.svg
+ui/*.jpg
+ui/*.jpeg
+ui/*.png

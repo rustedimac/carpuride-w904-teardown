@@ -1,0 +1,18 @@
+# carpuride_phones.conf -- put this file in the ROOT of the unit's SD card.
+# Read by the phone-switch watcher each time it switches (Switch tile or fallback).
+# Valid values are also saved on the unit, so they keep working without the card.
+#
+# Each phone: its BLUETOOTH address (iPhone: Settings > General > About > Bluetooth,
+# NOT "Wi-Fi Address"), either in full or just the last two pairs, e.g. BB:BB.
+# A phone must already be paired with the unit.
+
+PHONE_A="AA:BB:CC:DD:EE:FF"
+PHONE_B="11:22"
+
+# Optional: names for the home tile caption ("Switch to <name>").
+NAME_A="Phone A"
+NAME_B="Phone B"
+
+# 1 = if the remembered phone isn't found after two tries, switch to the other one
+# (one automatic restart at most); 0 = only switch when the tile is tapped.
+AUTO_FALLBACK=1

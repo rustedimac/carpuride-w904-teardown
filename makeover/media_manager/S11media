@@ -1,0 +1,66 @@
+#!/bin/sh
+# S11media — apply Carpuride media customizations just before the UI starts.
+#
+# rc.final runs /etc/init.d/S??* in sorted order; this name sorts AFTER S11dev and
+# BEFORE S12app, so it runs with the system up but before S12app launches sdvcam.
+#
+# IMPORTANT: this deliberately does NOT use /etc/tc_hook. Stock S12app does
+#   if [ -f /etc/tc_hook ]; then source /etc/tc_hook; else <launch sdvcam>; fi
+# so creating /etc/tc_hook makes S12app skip its own sdvcam launch (black screen)
+# unless the hook relaunches it. An ordinary init script avoids that trap entirely:
+# S12app still starts the UI itself.
+#
+# HOW THE CARD IS READ (verified on hw, 2026-12-02):
+# The card's normal mount (/dev/vircard -> /mnt/extsd) is done by sdvcam ITSELF, via the
+# udev rule -> udev_handler -> sdvcam path — so it can never exist while this script runs
+# (an earlier version waited 30s for it on every boot and always timed out). But /dev is
+# devtmpfs, so the kernel creates /dev/mmcblk0 ~0.8s into boot. We therefore mount the
+# card READ-ONLY at a private mount point, run the managers, and unmount it again before
+# sdvcam starts, so sdvcam's own read-write mount is unaffected.
+[ "${1:-}" = stop ] && exit 0
+
+MNT=/tmp/carpuride_sd
+MARK=/data/s11media.boot           # one-shot diagnostics, overwritten each boot
+mode=none; dev=""
+
+if grep -q " /mnt/extsd " /proc/mounts 2>/dev/null; then
+    # Re-run by hand while the UI is up: the card is already mounted, use it as is.
+    SD_ROOT=/mnt/extsd; mode=live
+elif [ -d /sys/block/mmcblk0 ]; then
+    # Card present. Prefer partition 1, else the whole disk (cards are often unpartitioned).
+    i=0
+    while [ "$i" -lt 5 ]; do
+        for d in /dev/mmcblk0p1 /dev/mmcblk0; do [ -b "$d" ] && { dev=$d; break; }; done
+        [ -n "$dev" ] && break
+        sleep 1; i=$((i + 1))
+    done
+    if [ -n "$dev" ]; then
+        mkdir -p "$MNT" 2>/dev/null
+        if mount -t vfat -o ro "$dev" "$MNT" 2>/dev/null; then
+            SD_ROOT=$MNT; mode=private
+        else
+            mode=mount-failed
+        fi
+    else
+        mode=no-node
+    fi
+fi
+
+if [ -n "${SD_ROOT:-}" ]; then
+    export SD_ROOT
+    for m in sound_manager wallpaper_manager icon_manager layout_manager; do
+        [ -x "/usr/bin/$m.sh" ] && "/usr/bin/$m.sh" || true
+    done
+fi
+
+if [ "$mode" = private ]; then
+    # MUST release the card: if it stayed mounted read-only, sdvcam's read-write mount of
+    # the same device would fail and the dashcam couldn't record. Fall back to a lazy
+    # unmount (detaches now; nothing holds files once the managers have exited).
+    umount "$MNT" 2>/dev/null || umount -l "$MNT" 2>/dev/null
+    grep -q " $MNT " /proc/mounts 2>/dev/null && mode=private-UMOUNT-FAILED
+fi
+
+{ echo "uptime=$(cat /proc/uptime 2>/dev/null)"; echo "mode=$mode dev=$dev"; } > "$MARK" 2>/dev/null || true
+sync
+exit 0
