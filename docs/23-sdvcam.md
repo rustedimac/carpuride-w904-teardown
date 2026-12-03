@@ -230,17 +230,32 @@ A gap-filling pass on the saved project (Ghidra 12.2 headless on macOS, JDK 25) 
 | 14 root causes 1 and 3, test plan item 2 | The 5-retry budget limits Bluetooth reconnects. | It belongs to tclink restart in LinkTcV2; the unpair branch depends on the saved device list, not on retries. | 0005 |
 | 18 section 4 | `/etc/flag_watchdog` listed among "touch to enable logging" files. | It disables sdvcam's watchdog; `flag_system_log` does both (logging plus no watchdog). | 0007 |
 | 17 | Hidden screens list omits DevPanel and the trigger of the log flags. | Section 2 here. | 0003 |
+| 18 hardware summary | Watchdog timeout **16 s**. | 16 s only from kernel probe until sdvcam starts; sdvcam sets 10 s and feeds every 3 s (conflict 1 below). | 0007, captures |
+| 09 section 2 | "Flash targets: `/dev/mtd%d`, `/dev/mtdblock%d`, `/dev/by-name/bootlogo`" as part of the IMAGEWTY engine. | Those belong to sdvcam's raw single-partition writer (0xfbd7c), probably the boot-logo save; there is no IMAGEWTY flasher in sdvcam (conflict 2 below). | gap-fill pass |
 
-## Conflicts for review
+## Conflicts for review (resolved 2026-12-03)
 
-1. **Watchdog timeout (doc 18 vs finding 0007).** Doc 18 states 16 s; finding 0007 says sdvcam programs 10 s
-   (WDIOC_SETTIMEOUT at 0xda468) and that 16 s is the kernel default before sdvcam. Doc 12 observed a reboot after about 16 s
-   when sdvcam was relaunched, which is also consistent with a 10 s timeout plus startup and reboot latency. Doc 14 says 10 s.
-   Not resolved.
-2. **Where the flashing engine lives (doc 09 vs finding 0002).** Doc 09: inside sdvcam. Finding 0002: in U-Boot; sdvcam
-   strings are dead. Both claims are kept; the U-Boot side is inferred from strings and not traced.
-3. **Meaning of `flag_watchdog` (doc 18 vs finding 0007).** Doc 18: a logging flag. Finding 0007: it prevents arming the
-   watchdog.
+All three were settled from the gap-filled Ghidra dump (section 6) and existing captures. The original claims are kept for
+the record.
+
+1. **Watchdog timeout (doc 18 vs finding 0007): both right, at different stages.** Doc 18 said 16 s; finding 0007 said
+   sdvcam programs 10 s. The kernel's `sunxi-wdt` starts at 16 s at probe (dmesg: `Watchdog enabled (timeout=16 sec,
+   nowayout=0)` at 0.70 s). sdvcam's WatchDog constructor (0xda7c8) stores 10, `main` creates it with a 3 s feed interval, and
+   WatchDogThread (0xda468) issues WDIOC_SETTIMEOUT then reads it back; the boot logcat shows `recheck timeout: 10`.
+   So: **16 s at kernel probe, 10 s once sdvcam runs, fed every 3 s.** Doc 12's "about 16 s" after relaunch fits 10 s plus
+   restart latency. [static, confirmed by capture]
+2. **Where the flashing engine lives (doc 09 vs finding 0002): finding 0002 is right for full-firmware updates.** sdvcam only
+   stages an IMAGEWTY update (IsFirmwareExist 0xcfb54 checks the magic, StartUpgrade 0xd0214 writes `tc_upgrade.cfg`, then
+   reboot). A scan of every PC-relative string load finds no reference to the `sprite update error` / `ota get image config`
+   strings, so they are dead in sdvcam; the matching `tc_upgrade.cfg` / `upgrade_finished` / `IMAGEWTY` / `spinor sprite
+   write fail` strings all lie inside the U-Boot item of the boot package (flash 0x35400-0xBD400). sdvcam does have one direct
+   flash writer: a raw file-to-partition copy (0xfbd7c: MEMGETINFO, read/write, `fdatasync` on `/dev/mtd%d`), probably the
+   boot-logo save path (`SystemPresenter::SaveBootLogo` 0x80704; link not traced). [static for sdvcam's side; U-Boot side
+   inferred from string placement]
+3. **Meaning of `flag_watchdog` (doc 18 vs finding 0007): finding 0007 is right; doc 18 is wrong.** `main` (0x4fc28) arms the
+   watchdog only if neither `/etc/flag_system_log` nor `/etc/flag_watchdog` exists, and init script `S12app` writes
+   `0` to `/sys/class/watchdog/watchdog0/switch` when `/etc/flag_watchdog` exists. **Present = hardware watchdog off and never
+   armed by sdvcam.** It does not change logging. [static]
 
 ## Needs-runtime checklist
 
