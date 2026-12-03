@@ -20,6 +20,10 @@ This repository documents, for a device the author owns:
 > appliance and neutralize unwanted network call-home, with a verified backup to
 > fall back on.
 
+> **Want a root shell to start customizing your unit?** Follow
+> **[docs/TAKE-CONTROL.md](docs/TAKE-CONTROL.md)**: a step-by-step operator guide (one verified flash write,
+> fully reversible).
+
 ## TL;DR findings
 
 | Item | Value |
@@ -39,6 +43,7 @@ This repository documents, for a device the author owns:
 
 ```
 docs/
+  TAKE-CONTROL.md               START HERE: stock unit -> root adb shell (USB + Wi-Fi), step by step
   01-device-fingerprint.md      hardware + firmware identification
   02-fel-backup.md              non-destructive full backup over USB (with read/dump)
   03-flash-layout.md            SPI-NOR partition table + region map
@@ -75,6 +80,7 @@ scripts/
   extract_rootfs.py             carve the rootfs and rebuild a standard, mountable SquashFS
   patch_usb_mode.py             flip usbc0 host->device in the DTB + fix the TOC1 checksum
   repack_rootfs.py              re-apply the vendor superblock permutation to a rebuilt rootfs
+  S98usbadb                     boot hook: adb over USB + Wi-Fi (used by TAKE-CONTROL.md)
 ui/
   make_bootsplash.py            SVG -> 1600x600 boot splash + flash-ready 128 KiB blob
                                 (bring your own logo SVG; generated output is git-ignored)

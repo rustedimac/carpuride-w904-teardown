@@ -1,0 +1,58 @@
+#!/bin/sh /etc/rc.common
+# S98usbadb — persistent USB-ADB (+ TCP:5555) via a clean adb-only gadget.
+# Installed in the writable overlay (/etc copy-up); run by rc.final's
+# /etc/init.d/S??* loop at boot, before S99 (which then sees 5555 up and skips).
+# Idempotent. Serves ONE adbd for both USB-ffs and Wi-Fi TCP.
+START=98
+STOP=02
+
+start() {
+    (
+    sleep 18
+    G=/sys/kernel/config/usb_gadget/g1
+    LOG=/tmp/S98usbadb.log
+    echo "== S98usbadb $(date) ==" > "$LOG"
+
+    mount -t configfs none /sys/kernel/config 2>/dev/null
+
+    if [ ! -d "$G" ]; then
+        mkdir "$G"
+        echo 0x18d1 > "$G/idVendor"
+        echo 0x0002 > "$G/idProduct"
+        mkdir -p "$G/strings/0x409"
+        echo w904adb  > "$G/strings/0x409/serialnumber"
+        echo Android  > "$G/strings/0x409/manufacturer"
+        echo W904     > "$G/strings/0x409/product"
+        mkdir -p "$G/configs/c.1/strings/0x409"
+        echo 0xc0 > "$G/configs/c.1/bmAttributes"
+        echo 500  > "$G/configs/c.1/MaxPower"
+    fi
+    mkdir "$G/functions/ffs.adb" 2>/dev/null
+    [ -e "$G/configs/c.1/ffs.adb" ] || \
+        ln -s "$G/functions/ffs.adb" "$G/configs/c.1/ffs.adb"
+
+    if ! mount | grep -q '/dev/usb-ffs/adb'; then
+        mkdir -p /dev/usb-ffs/adb
+        mount -o uid=2000,gid=2000 -t functionfs adb /dev/usb-ffs/adb
+    fi
+
+    # one adbd for USB-ffs + TCP; relaunch so it picks up the ffs endpoints
+    killall adbd 2>/dev/null
+    sleep 1
+    env 'service.adb.tcp.port=5555' 'ADB_TRANSPORT_PORT=5555' /bin/adbd -D \
+        >/tmp/adbd.log 2>&1 &
+    sleep 3
+
+    UDC=$(ls /sys/class/udc 2>/dev/null | head -n1)
+    [ -z "$UDC" ] && UDC=5100000.udc-controller
+    echo "$UDC" > "$G/UDC" 2>>"$LOG"
+    echo "UDC write rc=$?" >> "$LOG"
+    echo usb_device > /sys/devices/platform/soc/usbc0/otg_role 2>>"$LOG"
+
+    sleep 1
+    echo "otg_role=$(cat /sys/devices/platform/soc/usbc0/otg_role)" >> "$LOG"
+    echo "UDC=$(cat $G/UDC)" >> "$LOG"
+    grep -qi ':15B3 .* 0A' /proc/net/tcp && echo "tcp5555=LISTEN" >> "$LOG" || echo "tcp5555=NO" >> "$LOG"
+    echo "done $(date)" >> "$LOG"
+    ) &
+}
