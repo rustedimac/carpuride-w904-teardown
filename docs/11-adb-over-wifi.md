@@ -106,7 +106,7 @@ settings either way.
 
 Both writes verified (DTB region `f164ab7d…`, rootfs `c8770905…` over exact
 `0xAC1000`). Unit booted clean, overlay/pairings intact, and is reachable on the
-AP (`Carlink-ed52fa`, unit `192.168.43.1`, port **7000/AirPlay open**, ping OK).
+AP (`Carlink-xxxxxx`, unit `192.168.43.1`, port **7000/AirPlay open**, ping OK).
 But `adb connect 192.168.43.1:5555` → **connection refused**, and a scan of the
 adb range (5037, 5555–5585, …) shows **no adb listener on any port**. So setting
 `ADB_TRANSPORT_PORT=5555` alone did not produce a TCP listener.
