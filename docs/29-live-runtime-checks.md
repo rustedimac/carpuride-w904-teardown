@@ -470,8 +470,8 @@ Still nothing on 24465 and no HTTP server, with a phone connected too.
 
 ## 17. Third round (same day)
 
-Read-only except §17.4, which created one vendor debug flag file. Nothing that restarts a daemon or reboots the unit
-was done while a CarPlay session was in use.
+Read-only except §17.4, which used one vendor debug flag file (since removed). The active tests that followed, once the
+owner cleared the unit for them, are in §18.
 
 ### 17.1 Libraries mapped in `tclink` [live]
 
@@ -503,19 +503,96 @@ each, code and data), so the whole projection stack is loaded at startup. This s
 - `trx_info`: WMM EDCA parameters and queue/buffer counters. `rate_ctl`: only prints `RA`.
 - Two stations were associated: the phone (about 0.9 Mbit/s from phone to unit during idle CarPlay) and the adb host.
 
-### 17.4 `/etc/flag_tclink_log` armed (pending)
+### 17.4 `/etc/flag_tclink_log`: `tclink` debug log [live]
 
-The flag was created (empty file) after reading the code paths in docs 25 and 28. `sdvcam` itself creates and removes
-the same file from its menu, so this is a vendor debug toggle. `tclink` reads it at startup, so it takes effect at the
-next CarPlay session. The goal is doc 25's open item: the `ap_ssid_` / `bt_local_addr_` gate messages and their order.
-Results, and removal of the flag, follow in a later update.
+The flag (an empty file; `sdvcam` creates and removes the same file from its own menu) was set, `tclink` was restarted
+through the `tc_daemon` FIFO (§18.1), and the flag was removed afterwards.
+
+- The flag is what enables `tclink`'s `D/Tclink-` lines: 0 such lines in logcat before it was set, 281 after.
+- Order of events at a CarPlay start, relative to `tclink` start (t=0):
+  - t+1.9 s: `sdvcam` `LinkTcV2::OnRequestBluetoothInfo`;
+  - same 10 ms: `ModulesManager::apOpen` logs the hotspot parameters, then `ModuleCarplay::startCarplay` logs
+    `bt_local_addr_ not set yet!!!`;
+  - t+2.9 s: `btLocalAddress` arrives (`Get btLocalAddress …`), `carplay_loop` starts, and `startCarplay` logs
+    `start error flag_carplay_start_ not exit yet`;
+  - t+4.7 s: `sdvcam` `OnEstablish`, then video start.
+  So `bt_local_addr_` is delivered about 1 s after `tclink` asks `sdvcam` for Bluetooth info (the
+  `OnRequestBluetoothInfo` callback), and the first `startCarplay` attempt simply loses that race and is retried. No
+  `ap_ssid_ not set yet` line appeared: the AP data is in place before the first attempt.
+- **Security note [live]:** with the flag set, `apOpen` writes the hotspot **SSID and WPA passphrase in plaintext** to
+  logcat (`ap_ssid_=… ap_psk_=…`); the logged value matches the running `hostapd` passphrase. Anyone collecting
+  logcat from a unit with this flag set gets the Wi-Fi key. (Value not reproduced here.)
 
 ### 17.5 Not done, on purpose
 
 - `btstack_hcidump`: the dump would contain the phone's Bluetooth link keys in plaintext.
-- IPC injection, re-pairing, forget-all: these would drop or unpair the owner's phone.
+- Re-pairing, forget-all: these would unpair the owner's phone. (IPC injection was done later, §18.2.)
 - Boot, env or overlay corruption: brick risk. UART: owner's choice.
 - `soc_info` ioctls 0, 1 and 6: nothing on the unit can issue an ioctl (no Python; busybox has no ioctl applet), and
   building a tool would mean pushing a cross-compiled binary. Left open.
-- Watchdog-reboot and daemon-restart items: reversible, but they interrupt the unit, so they wait for a time when it
-  is not in use.
+- Watchdog-reboot and daemon-restart items: done in §18 once the owner cleared the unit for them.
+
+## 18. Active tests (same day, owner-approved)
+
+The owner confirmed the unit is on a bench and the CarPlay session may be dropped. Still excluded: anything that can
+brick the unit (boot, env, overlay), `btstack_hcidump` (phone link keys), unpairing, and `reboot efex` (leaves the unit
+in FEL until someone power-cycles it). The unit was left in its normal state: flag removed, test minidumps deleted,
+one `tclink`, CarPlay re-established.
+
+### 18.1 `tc_daemon` FIFO [live]
+
+- **Mode correction:** `/dev/tc-daemon-fifo` is `prwxr-xr-x` (**0755**), owner root, not 0777 as doc 26 had it from the
+  `mkfifo(…, 0x1ff)` call: the process umask (022) applies. Only root can write to it.
+- **Argument injection confirmed.** Written to the FIFO:
+  `STOP-IPCBTSAPP_nomatch" ; touch /tmp/inj_marker ; echo "x`. `tc_daemon` logged the command it built,
+  `ps | grep "/usr/bin/bts_daemon_nomatch" ; touch /tmp/inj_marker ; echo "x" | grep -v grep | …`, and the marker
+  file appeared, owned by root. No other process was affected; the marker was deleted. Note that the handler accepts
+  any text after the 14-byte prefix, with no separator required. Because the FIFO is root-only (above), this gives
+  nothing beyond what a root process already has; it matters for anything that relays text into the FIFO.
+- `STOP-TCLINKAPP` / `START-TCLINKAPP` restart `tclink` as documented. `sdvcam` notices the disconnect and sends its own
+  stop/start pair, and **`START-TCLINKAPP` does not check for a running instance**: a manual start plus `sdvcam`'s
+  start left two `tclink` processes (both children of init) until the next stop. With a single stop, `sdvcam` restarts
+  exactly one, and the phone reconnected within about 5 s.
+
+### 18.2 `bts_daemon` command FIFO: two crashes [live]
+
+`bts_daemon` was started through `tc_daemon` with `sdvcam`'s normal arguments, a reader was attached to
+`…domainwrite` (the daemon blocks in `open()` until one exists), and single frames were written to `…domainread`.
+
+| Frame | Reply | Result |
+|---|---|---|
+| `2e 0b 00 00 00 00 f4` (DISCONNECT, bare) | `ff` | logged, then **crash A** |
+| `2e 64 01 00 00 00 0b 8f` (DISCONNECT in the cmd 100 envelope) | `ff` | crash A |
+| envelope + `08` START_SCAN / `09` STOP_SCAN | `ff` / none | crash A |
+| `2e 0b 00 00 00 00 ae` (bad checksum) | `f0` | survives |
+| `2e 0b 00 00 10 00` + 4 bytes (declared length 1 MiB) | none | **crash B** |
+
+The result did not depend on closing the writer, and STOP_SCAN sent 40 s after start crashed the same way.
+
+- **Crash A:** a manager command received before `MANAGER_CONTROL_INIT`. The `OnParserInfo` handlers (0x3b05c)
+  use a manager object at `this+0x74` that only INIT (case 0) sets up. The posting helper (0x1ca70) locks its mutex
+  through the uninitialised pointer: SIGSEGV in libc `pthread_mutex_lock`, fault address `0x7fffe6dc`, caller
+  0x22120. There is no state check, so any manager command before INIT kills the daemon. (`sdvcam` sends INIT first in
+  normal use.)
+- **Crash B:** the unchecked length (w5/0004), confirmed. `ParseIPCLinkFrame` (0x8cd08) passes the declared length
+  to `IPCLinkDataLinkBase::Checksum` (0x91454), which reads until it hits an unmapped page: SIGSEGV at a page-aligned
+  heap address. One 11-byte frame kills the daemon. It is a read overrun, not a write.
+- **Crash dumps:** the daemon links Breakpad and writes minidumps to **`/tmp/log/*.dmp`** (tmpfs). There were also two
+  dumps from before any test (09:37, one SIGABRT and one crash-A signature in a different call path), so `bts_daemon`
+  also crashes in normal use. They were decoded locally for signal and crash site only. Stack contents were not
+  examined or kept, since they can hold Bluetooth material.
+- The parser ACKs (`ff`) a well-formed frame before handling it, so the sender cannot tell that the daemon then died.
+
+### 18.3 Watchdog reboot [live]
+
+- Before the test: `/dev/watchdog` was held by `sdvcam`; `timeout` 10, `nowayout` 0, `state` active, `bootstatus` 0.
+- `kill -STOP` on `sdvcam`: the unit reset **6.5 to 7.6 s** later (USB adb dropped). This matches a 10 s timeout fed
+  shortly before the freeze, and confirms `sdvcam` is the only userspace feeder. The unit was back in about 24 s.
+- **After the watchdog reset, `bootstatus` is still 0**, so this driver does not report the reset cause there. The
+  only power-on reason in `dmesg` is `ParkMonitor* powerOn status is 0`; whether it differs after a power loss is
+  untested.
+- Boot timing: `sunxi-wdt` is **armed by the kernel at 0.71 s with a 16 s timeout** (`Watchdog enabled
+  (timeout=16 sec)`). `sdvcam` and `tc_daemon` start at 3.58 s, `tclink` at 7.75 s, `hostapd` at 11.1 s, the overlay
+  `adbd` at 22.7 s. Unless the kernel feeds the watchdog itself (untested), init hooks that delay `sdvcam` past about
+  16.7 s of uptime would trigger a reset loop.
+- `otadata` (§17.2) is **unchanged across the watchdog reboot** (hash compared on the unit).

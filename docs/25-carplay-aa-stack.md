@@ -118,8 +118,8 @@ dlopen note (C1); docs 06/10 description of `libtccast` (C3).
 - [x] Confirm on a live unit, from `/proc/<pid>/maps` of `tclink`, that `libAirPlay`, `libtccp`, `libtcap`, `libtcauto` and `libtccast` are all mapped at startup (settles C1/C2). — **settled live 2026-12-03, doc 29 §17.1:** all five are mapped in the running `tclink` (2 segments each).
 - [ ] Check `readelf -d` of both `/usr/bin/tclink` and `libtclink` to see which one carries the plugin `DT_NEEDED` entries (C2).
 - [ ] Boot once with `libtcauto.so` / `libtccast.so` moved aside and record whether `tclink` starts (only after the link graph is confirmed).
-- [ ] Touch `/etc/flag_tclink_log`, start wireless CarPlay, and capture the `ap_ssid_` / `bt_local_addr_` messages and the order of events.
-- [ ] Identify which RPC or FIFO call supplies `bt_local_addr_` to `ModuleCarplay` (disassemble its init path or trace TcRPC).
+- [x] Touch `/etc/flag_tclink_log`, start wireless CarPlay, and capture the `ap_ssid_` / `bt_local_addr_` messages and the order of events. **Done, doc 29 §17.4:** `bt_local_addr_` arrives about 1 s after the `OnRequestBluetoothInfo` callback; the first `startCarplay` loses that race. With the flag set, the hotspot PSK is logged in plaintext.
+- [ ] Identify which RPC or FIFO call supplies `bt_local_addr_` to `ModuleCarplay` (disassemble its init path or trace TcRPC). Partly answered, doc 29 §17.4: it is the reply path of `sdvcam`'s `LinkTcV2::OnRequestBluetoothInfo`; the exact TcRPC method is not identified.
 - [ ] Confirm whether CarPlay starts when the Bluetooth daemon is stopped or not yet up (tests the gate in section 4).
 - [ ] Confirm whether `/etc/airplay.conf` is truly absent at runtime and which defaults AirPlay then uses.
 - [ ] Decode the structure (not the values) of `carplay.address` and decide between the doc 14 and w6 0002 descriptions (C4).

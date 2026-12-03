@@ -696,7 +696,7 @@ Original claims, for the record:
 - [x] `ls -l /dev/transform /dev/googlevp9_dev` (expected absent) and check `/proc/<sdvcam>/fd` for either (section 4) — **settled live 2026-12-03, doc 29 §5:** both absent, so `sdvcam` cannot hold either.
 - [ ] `ls -l /dev/ly_iap /dev/ts /sys/class/leds` to confirm the iAP node name, the touch misc node, and that `bt_sink_en`/`bt_source_en` are absent (sections 6, 8, 12) — partly answered, doc 29 §5: `/dev/ts` is char 10:53, no `bt_sink_en`/`bt_source_en`; `/dev/ly_iap` absent, so the iAP node name is unconfirmed.
 - [ ] `/dev/sunxi_soc_info` ioctl 0, 1 and 6 (read-only) to learn secure-boot / ROTPK state; never publish cmd 3/4 output (section 7)
-- [ ] `cat /sys/class/watchdog/watchdog0/{bootstatus,timeout,timeleft}` and compare `bootstatus` / `poweron_reason` after a watchdog reboot versus power loss (section 5) — partly answered, doc 29 §2: `timeout` 10, `bootstatus` 0, no `timeleft` attribute; the reboot comparison not done.
+- [x] `cat /sys/class/watchdog/watchdog0/{bootstatus,timeout,timeleft}` and compare `bootstatus` / `poweron_reason` after a watchdog reboot versus power loss (section 5) — partly answered, doc 29 §2: `timeout` 10, `bootstatus` 0, no `timeleft` attribute; the reboot comparison not done. **Watchdog reboot done, doc 29 §18.3:** `bootstatus` stays 0 after a real watchdog reset, so it cannot tell the cause; the power-loss comparison of `ParkMonitor powerOn status` is still open.
 - [ ] disp `LAYER_GET_CONFIG2` (0x4a) struct layout, for a read-only UI-layer grabber (section 4)
 - [ ] Validate reading the UI layer framebuffer from DRAM via `/dev/mem` plus `MEM_GETADR` (section 7)
 - [ ] Whether `sdvcam` uses G2D per frame (section 4)

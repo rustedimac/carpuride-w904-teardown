@@ -304,7 +304,7 @@ UART console on PH7/PH8 at 115200 is the cheapest source (zero flash writes).
 - [ ] Are LRADC recovery/fastboot keys wired (thresholds 0x10-0x13 / 0x2-0x8)? Holding one would select a nonexistent
       `recovery` partition.
 - [ ] Is the `[fel_key]` / misc-partition efex path really inactive (section 6 step 3)?
-- [ ] Does the kernel feed `sunxi-wdt` until sdvcam opens it? (sets the real budget for init hooks)
+- [ ] Does the kernel feed `sunxi-wdt` until sdvcam opens it? (sets the real budget for init hooks) Partly answered, doc 29 §18.3: the kernel arms it at 0.71 s with a 16 s timeout and `sdvcam` takes it over at about 3.6 s; whether the kernel feeds it in between is untested.
 - [ ] Confirm on the stock rootfs that `ps` shows no adbd and no crond and `/etc/rc.d` is ignored.
 - [ ] Decompiler check of boot0 (0x0-0xC000, Thumb-2, base 0x20000): add_sum / u-boot head checksum checks, and when
       "ready to burn secure bit" runs.
