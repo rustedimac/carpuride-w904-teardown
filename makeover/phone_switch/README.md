@@ -68,9 +68,11 @@ the full addresses are looked up in the unit's own paired list.
 Copy [`carpuride_phones.conf.example`](carpuride_phones.conf.example) to the card's
 root as `carpuride_phones.conf`. The watcher re-reads it on every switch; valid
 values are saved on the unit so they keep working without the card. Addresses can
-be full or just the last two pairs. The file is **parsed, not executed** (the
-watcher is root and anyone can insert a card); anything malformed, unpaired or
-duplicated is ignored and logged.
+be full or just the last two pairs; either way it must match exactly one phone
+in the unit's paired list (a full address is checked too, not just a tail). The
+file is **parsed, not executed** (the watcher is root and anyone can insert a
+card); anything malformed, unpaired, ambiguous or duplicated is ignored and
+logged.
 
 Optional `NAME_A` / `NAME_B` set the tile caption ("Switch to <name>"; letters,
 digits, space and `'._-`, max 18 chars). Without them the phone's Bluetooth name
