@@ -659,9 +659,13 @@ doc 20's "misc-partition efex path": it is inactive.
   device was on USB**: `sunxi-fel version` gives `AWUSBFEX soc=00001816(V536)` (the SID it also prints is per-unit
   and not recorded). `sunxi-fel wdreset` then rebooted it straight back into Linux (28 s). boot0 had cleared the flag,
   so there was no FEL loop.
-- **Impact:** any root process can put the unit into FEL without physical access to a button or SD card. A USB host
-  attached at that point can then read or write the whole SPI flash with `sunxi-fel` (doc 02), so a software
-  compromise can become a persistent re-flash. Root is easy to get on a stock unit (§19: default console password).
+- **Prerequisite: root, which on a stock unit itself needs physical access.** On the test unit, root came from the
+  owner's adb overlay hook, which was installed earlier **through FEL** (doc 02). A stock unit runs no adbd, the
+  `tc_daemon` FIFO is root-only (§18.1), and DebugIPC is loopback-only (§15.2). No remote path to root was found.
+  The other way in is the serial console with the default password (§19), which also needs the case open.
+- **Impact, scoped accordingly:** for someone who already has root, the register write replaces the SD card or
+  button step. The unit can be sent to FEL and re-flashed over USB (doc 02) without touching it again, which is
+  convenient for development. It would matter for security only if a remote root path were found later.
 
 ### 20.3 Telling a power loss from a warm reboot
 
