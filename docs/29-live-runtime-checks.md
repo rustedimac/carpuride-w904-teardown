@@ -12,8 +12,9 @@ Evidence labels: **[live]** seen directly on the unit; **[live, inferred]** reas
 seen directly; **[absence]** something looked for and not found in one sample (a single state of the unit or a single
 log buffer), which is weaker than proof that it never happens.
 
-No MAC or Bluetooth address bytes, SSID, passphrase, Bluetooth name suffix, phone name or serial number appear here.
-Placeholders such as `XX:XX:XX:XX:XX:XX` and `<phone name>` stand in for them.
+No MAC or Bluetooth address bytes, per-unit SSID suffix, Bluetooth name suffix, phone name, serial number or other
+per-unit value appears here. Placeholders such as `XX:XX:XX:XX:XX:XX` and `<phone name>` stand in for them.
+**Vendor default credentials (identical on every unit) are published on purpose**, as a security finding (§19).
 
 ## 1. Processes and mounts
 
@@ -161,8 +162,8 @@ Recorded values:
 - **Security note [live].** The generated file is world-readable (0644), so any local process can read the hotspot
   passphrase. Everything of interest runs as root on this unit, so in practice this adds little, but it matters for
   any added non-root service.
-- Where the passphrase value comes from (compiled-in literal, setting or derived; doc 27 section 1, doc 22 section 8)
-  was not checked; the value was deliberately not read out.
+- Where the passphrase value comes from (doc 27 section 1, doc 22 section 8): settled later, §19. It is the
+  compiled-in vendor default `12345678`.
 
 **Addressing [live].** `wlan0` is 192.168.43.1/24. DHCP is `udhcpd /etc/udhcpd.conf`, the NET_AP row of doc 27
 section 1. Which projection mode "owns" 192.168.43.x (doc 27 conflict 2) is not decided by this.
@@ -309,7 +310,7 @@ layout with no BD_ADDR entry (doc 21 §12); `/etc/bts_sink.tlv` on the overlay (
 | 26 | `ls -l /tmp/event`: FIFOs 0666 and roles | Mode is 0644, not 0666 (corrected); both FIFOs held by both daemons, fd access modes not read (§3) | partly settled |
 | 26 | READY gating (`Command size:` after READY) | Confirmed 3 times (N = 4, 3, 3); whether anything else opens the gate not tested (§11.2) | settled |
 | 26 | Which hot-plug helper wins at boot (`/proc/sys/kernel/hotplug`) | Empty after boot; the udisk/hdmi/cvbs/usb2host/ts and `vin-hotplug` parts not checked (§6) | partly settled |
-| 27 | Live `hostapd.conf`: which value feeds `wpa_passphrase` | Key present; value deliberately not read or compared (§8) | partly settled |
+| 27 | Live `hostapd.conf`: which value feeds `wpa_passphrase` | Compiled-in vendor default `12345678` (§19) | settled |
 | 27 | Does `EyeseeLinux::HttpServer` bind a port | No HTTP listener on any web port, stock config, no phone connected (§4) | settled |
 | 27 | Conflicts 1 and 2 (hostapd config source; owner of 192.168.43.x) | Running file is 5 GHz ch 36, not a verbatim copy of the 2.4 GHz template; 192.168.43.1/24 with `/etc/udhcpd.conf`; mode ownership not decided (§8) | partly settled |
 | 28 | Saved logcat holds the iAP2 frames | SPP payloads (iAP2 link packets, MFi certificate) are in the live buffer; the Wi-Fi information frame not identified; TF-card copies not checked (§11.3) | partly settled |
@@ -467,3 +468,240 @@ The owner's phone was connected over **wireless CarPlay** (it joined the hotspot
 | 5037, 5555 | TCP | all | `adbd` | overlay hook, not stock |
 
 Still nothing on 24465 and no HTTP server, with a phone connected too.
+
+## 17. Third round (same day)
+
+Read-only except §17.4, which used one vendor debug flag file (since removed). The active tests that followed, once the
+owner cleared the unit for them, are in §18.
+
+### 17.1 Libraries mapped in `tclink` [live]
+
+`libAirPlay`, `libtccp`, `libtcap`, `libtcauto` and `libtccast` are all mapped in the running `tclink` (two segments
+each, code and data), so the whole projection stack is loaded at startup. This settles doc 25 C1/C2.
+
+### 17.2 `otadata` is not in the main flash array [live]
+
+- `spi0.0` is bound to the stock `m25p80` driver. The vendor added sysfs attributes `cid`, `otadata`, `hardver`,
+  `detect`, `force_ro` and `force_rw`.
+- `otadata` reads back **20 bytes** (sysfs reports the usual 4096 as the size). `cid` is 33 printable characters;
+  `hardver` and `detect` are 2 bytes each. Values are per-unit licence material and are not published.
+- The whole live flash was read through the read-only mtd block devices (7 partitions, exactly 16 MiB). The 20 bytes
+  occur **nowhere** in it, not even their first 6 bytes, and not in the doc 02 backup either. They are also not
+  `cid` itself, nor its MD5 or SHA-1.
+- So `otadata` is stored outside the main array, or computed by the driver. The most likely store is the NOR chip's
+  OTP/security registers [inferred]. Practical consequence: **a full-image backup and restore (doc 02) does not
+  carry `otadata`**. If `tca`'s licence state lives there (doc 22 section 6), it stays with the physical chip.
+- Still open: whether the value changes across a boot, and the driver code behind the attribute (the kernel image
+  was not decompiled for this).
+- The private copies of the flash read were deleted after the search.
+
+### 17.3 Wi-Fi statistics with stations associated [live]
+
+- `rx_signal`: one reading for the interface: `rssi` in dBm (-46 at the time), `signal_strength` and `signal_qual`.
+- `sta_tp_info`: one block per associated station (`mac_id`), with `tx_rate` and `rx_rate` (both MCS7 here, a single
+  stream 802.11n rate), `rssi` as a percentage, and current and smoothed throughput in kbit/s. This is the
+  per-station source for RSSI and PHY rate.
+- `trx_info`: WMM EDCA parameters and queue/buffer counters. `rate_ctl`: only prints `RA`.
+- Two stations were associated: the phone (about 0.9 Mbit/s from phone to unit during idle CarPlay) and the adb host.
+
+### 17.4 `/etc/flag_tclink_log`: `tclink` debug log [live]
+
+The flag (an empty file; `sdvcam` creates and removes the same file from its own menu) was set, `tclink` was restarted
+through the `tc_daemon` FIFO (§18.1), and the flag was removed afterwards.
+
+- The flag is what enables `tclink`'s `D/Tclink-` lines: 0 such lines in logcat before it was set, 281 after.
+- Order of events at a CarPlay start, relative to `tclink` start (t=0):
+  - t+1.9 s: `sdvcam` `LinkTcV2::OnRequestBluetoothInfo`;
+  - same 10 ms: `ModulesManager::apOpen` logs the hotspot parameters, then `ModuleCarplay::startCarplay` logs
+    `bt_local_addr_ not set yet!!!`;
+  - t+2.9 s: `btLocalAddress` arrives (`Get btLocalAddress …`), `carplay_loop` starts, and `startCarplay` logs
+    `start error flag_carplay_start_ not exit yet`;
+  - t+4.7 s: `sdvcam` `OnEstablish`, then video start.
+  So `bt_local_addr_` is delivered about 1 s after `tclink` asks `sdvcam` for Bluetooth info (the
+  `OnRequestBluetoothInfo` callback), and the first `startCarplay` attempt simply loses that race and is retried. No
+  `ap_ssid_ not set yet` line appeared: the AP data is in place before the first attempt.
+- **Security note [live]:** with the flag set, `apOpen` writes the hotspot **SSID and WPA passphrase in plaintext** to
+  logcat (`ap_ssid_=… ap_psk_=…`); the logged value matches the running `hostapd` passphrase. Anyone collecting
+  logcat from a unit with this flag set gets the Wi-Fi key, which is in any case the vendor default (§19).
+
+### 17.5 Not done, on purpose
+
+- `btstack_hcidump`: the dump would contain the phone's Bluetooth link keys in plaintext.
+- Re-pairing, forget-all: these would unpair the owner's phone. (IPC injection was done later, §18.2.)
+- Boot, env or overlay corruption: brick risk. UART: owner's choice.
+- `soc_info` ioctls 0, 1 and 6: nothing on the unit can issue an ioctl (no Python; busybox has no ioctl applet), and
+  building a tool would mean pushing a cross-compiled binary. Left open.
+- Watchdog-reboot and daemon-restart items: done in §18 once the owner cleared the unit for them.
+
+## 18. Active tests (same day, owner-approved)
+
+The owner confirmed the unit is on a bench and the CarPlay session may be dropped. Still excluded: anything that can
+brick the unit (boot, env, overlay), `btstack_hcidump` (phone link keys), unpairing, and `reboot efex` (leaves the unit
+in FEL until someone power-cycles it). The unit was left in its normal state: flag removed, test minidumps deleted,
+one `tclink`, CarPlay re-established.
+
+### 18.1 `tc_daemon` FIFO [live]
+
+- **Mode correction:** `/dev/tc-daemon-fifo` is `prwxr-xr-x` (**0755**), owner root, not 0777 as doc 26 had it from the
+  `mkfifo(…, 0x1ff)` call: the process umask (022) applies. Only root can write to it.
+- **Argument injection confirmed.** Written to the FIFO:
+  `STOP-IPCBTSAPP_nomatch" ; touch /tmp/inj_marker ; echo "x`. `tc_daemon` logged the command it built,
+  `ps | grep "/usr/bin/bts_daemon_nomatch" ; touch /tmp/inj_marker ; echo "x" | grep -v grep | …`, and the marker
+  file appeared, owned by root. No other process was affected; the marker was deleted. Note that the handler accepts
+  any text after the 14-byte prefix, with no separator required. Because the FIFO is root-only (above), this gives
+  nothing beyond what a root process already has; it matters for anything that relays text into the FIFO.
+- `STOP-TCLINKAPP` / `START-TCLINKAPP` restart `tclink` as documented. `sdvcam` notices the disconnect and sends its own
+  stop/start pair, and **`START-TCLINKAPP` does not check for a running instance**: a manual start plus `sdvcam`'s
+  start left two `tclink` processes (both children of init) until the next stop. With a single stop, `sdvcam` restarts
+  exactly one, and the phone reconnected within about 5 s.
+
+### 18.2 `bts_daemon` command FIFO: two crashes [live]
+
+`bts_daemon` was started through `tc_daemon` with `sdvcam`'s normal arguments, a reader was attached to
+`…domainwrite` (the daemon blocks in `open()` until one exists), and single frames were written to `…domainread`.
+
+| Frame | Reply | Result |
+|---|---|---|
+| `2e 0b 00 00 00 00 f4` (DISCONNECT, bare) | `ff` | logged, then **crash A** |
+| `2e 64 01 00 00 00 0b 8f` (DISCONNECT in the cmd 100 envelope) | `ff` | crash A |
+| envelope + `08` START_SCAN / `09` STOP_SCAN | `ff` / none | crash A |
+| `2e 0b 00 00 00 00 ae` (bad checksum) | `f0` | survives |
+| `2e 0b 00 00 10 00` + 4 bytes (declared length 1 MiB) | none | **crash B** |
+
+The result did not depend on closing the writer, and STOP_SCAN sent 40 s after start crashed the same way.
+
+- **Crash A:** a manager command received before `MANAGER_CONTROL_INIT`. The `OnParserInfo` handlers (0x3b05c)
+  use a manager object at `this+0x74` that only INIT (case 0) sets up. The posting helper (0x1ca70) locks its mutex
+  through the uninitialised pointer: SIGSEGV in libc `pthread_mutex_lock`, fault address `0x7fffe6dc`, caller
+  0x22120. There is no state check, so any manager command before INIT kills the daemon. (`sdvcam` sends INIT first in
+  normal use.)
+- **Crash B:** the unchecked length (w5/0004), confirmed. `ParseIPCLinkFrame` (0x8cd08) passes the declared length
+  to `IPCLinkDataLinkBase::Checksum` (0x91454), which reads until it hits an unmapped page: SIGSEGV at a page-aligned
+  heap address. One 11-byte frame kills the daemon. It is a read overrun, not a write.
+- **Crash dumps:** the daemon links Breakpad and writes minidumps to **`/tmp/log/*.dmp`** (tmpfs). There were also two
+  dumps from before any test (09:37, one SIGABRT and one crash-A signature in a different call path), so `bts_daemon`
+  also crashes in normal use. They were decoded locally for signal and crash site only. Stack contents were not
+  examined or kept, since they can hold Bluetooth material.
+- The parser ACKs (`ff`) a well-formed frame before handling it, so the sender cannot tell that the daemon then died.
+
+### 18.3 Watchdog reboot [live]
+
+- Before the test: `/dev/watchdog` was held by `sdvcam`; `timeout` 10, `nowayout` 0, `state` active, `bootstatus` 0.
+- `kill -STOP` on `sdvcam`: the unit reset **6.5 to 7.6 s** later (USB adb dropped). This matches a 10 s timeout fed
+  shortly before the freeze, and confirms `sdvcam` is the only userspace feeder. The unit was back in about 24 s.
+- **After the watchdog reset, `bootstatus` is still 0**, so this driver does not report the reset cause there. The
+  only power-on reason in `dmesg` is `ParkMonitor* powerOn status is 0`; whether it differs after a power loss is
+  untested.
+- Boot timing: `sunxi-wdt` is **armed by the kernel at 0.71 s with a 16 s timeout** (`Watchdog enabled
+  (timeout=16 sec)`). `sdvcam` and `tc_daemon` start at 3.58 s, `tclink` at 7.75 s, `hostapd` at 11.1 s, the overlay
+  `adbd` at 22.7 s. Unless the kernel feeds the watchdog itself (untested), init hooks that delay `sdvcam` past about
+  16.7 s of uptime would trigger a reset loop.
+- `otadata` (§17.2) is **unchanged across the watchdog reboot** (hash compared on the unit).
+
+## 19. Vendor default credentials [static + live]
+
+Published as a security finding. These values are compiled into or shipped with the stock firmware, are identical on
+every unit, and were confirmed unchanged on the test unit. Per-unit values (SSID suffix, MACs, chip IDs, `otadata`,
+pairing records) stay unpublished.
+
+| Credential | Value | Where | Notes |
+|---|---|---|---|
+| Hotspot WPA2 passphrase (CarPlay, AirPlay, EVELink modes) | `12345678` | literal in `sdvcam` `CastPresenter::SwitchNet` (0x6e6d0, string at file offset 0x459591), written to `/var/run/hostapd/hostapd.conf` by `SoftApController::EnableSoftApStoneCfg` (0xe5944) | Assigned on every soft-AP path; only the SSID comes from settings. Not user-changeable. Live config matches. |
+| RTSP-mode hotspot passphrase | `12345678` | `wifiap_rtsp_pwd` default in `/usr/share/minigui/res/data/setting.lua`; copied to `/data/setting.lua` | Unchanged on the test unit. |
+| Stale hostapd template passphrase | `88888888` | `/etc/hostapd.conf` (squashfs) | Not used at run time (the live file is generated), but ships in every image. |
+| **Root password, `/etc/passwd`** | **`te232`** (hash `$1$xvD2MFQL$mJLupzaSgmoFwggj1q6HC1`, MD5-crypt) | squashfs, same live | Guards `/bin/login` on the serial console (`ttyS0::respawn:/sbin/getty -n -L ttyS0 115200`). Cracked offline in seconds (hashcat, `rockyou` + `best66` rules, one GPU) and verified with `openssl passwd -1`. |
+| **Root password, `/etc/shadow`** | **`tina`** (hash `91rMiZzGliXHM`, DES-crypt) | squashfs, same live | Allwinner's Tina Linux SDK default. busybox uses the `/etc/passwd` hash when that field is not `x`, so this one is probably unused [inferred]; `te232` is the effective console password. |
+
+Impact:
+
+- **Anyone in Wi-Fi range can join the hotspot** with the default passphrase. The SSID is broadcast and its prefix is
+  fixed per mode (`CarLink-`, `Airplay-`, `EveLink-`, `Carpuride_wifi-` plus a per-unit suffix). A client on the
+  hotspot reaches every listener in §4/§16.3, including AirPlay on TCP 7000.
+- **Reproducing the crack** (macOS, Apple-silicon GPU; any hashcat host works):
+
+  ```sh
+  brew install hashcat
+  echo '$1$xvD2MFQL$mJLupzaSgmoFwggj1q6HC1' > md5crypt.txt   # /etc/passwd root, mode 500
+  echo '91rMiZzGliXHM' > descrypt.txt                       # /etc/shadow root, mode 1500
+  # wordlist: rockyou.txt (SecLists, Passwords/Leaked-Databases); rules: hashcat's rules/best66.rule
+  hashcat -m 500  -O -w 3 md5crypt.txt rockyou.txt -r best66.rule   # -> te232, in seconds
+  printf 'tina\nallwinner\nroot\n' > vendor.txt
+  hashcat -m 1500 -O -w 3 descrypt.txt vendor.txt                   # -> tina
+  openssl passwd -1 -salt xvD2MFQL te232                             # reproduces the passwd hash
+  ```
+
+  The hashes come straight from the stock squashfs (`/etc/passwd`, `/etc/shadow`; doc 04 unpacks it), so no
+  unit access is needed.
+- **The root console password is `te232`.** With the UART pins (doc 03), anyone gets a root shell on a stock unit
+  without FEL or flash access.
+- In the stock image no adbd is running (the adb on this unit is an owner-added overlay hook), so joining the hotspot
+  does not by itself give a shell. It does expose the CarPlay/AirPlay surface and the phone's session traffic
+  endpoints to anyone nearby.
+- The passphrase is also sent to the phone over iAP2 (doc 28, logged in hex by `bts_daemon`) and, with
+  `/etc/flag_tclink_log`, logged in plaintext by `tclink` (§17.4).
+- No hard-coded API keys or tokens were found in `sdvcam`, `tclink`, `bts_daemon`, `tc_daemon` or `libtclink.so`
+  (string search for key/secret/token/password patterns).
+
+## 20. Software FEL entry and power-on reason [live]
+
+Same day, bench unit, owner present. No SD card, button or UART was used.
+
+### 20.1 `reboot efex` does not work on this build
+
+The stock busybox has Allwinner's patch (`reboot efex|recovery|bootloader|uboot|…`). Live output:
+
+```
+write misc: efex
+write rtc: efex
+E:can not access /sys/devices/platform/soc/rtc/flag
+```
+
+There is no `misc` partition (the 7 mtd partitions are listed in §17.2) and no RTC `flag` sysfs node, so both writes
+fail. The command still returns 0 and the unit then **reboots normally** (after a delay of about 10 s). This answers
+doc 20's "misc-partition efex path": it is inactive.
+
+### 20.2 boot0's FEL flag, and entering FEL from Linux
+
+- boot0 (backup, Thumb-2, base 0x20000), around 0x23b60: `0x23d18` reads **`0x07000108`** and logs any non-zero
+  register in `0x07000100–0x07000114`. These are the R_PRCM general-purpose registers, which survive a warm reset.
+  - Value **`0x5AA5A55A`**: boot0 clears the register (`0x23d48`), prints "eraly jump fel" and enters FEL.
+  - Value **`0x5AA55AA5`**: crash-dump mode (not tested).
+- `/dev/mem` refuses `read()`/`write()` on that address (`Bad address`), but **`mmap()` works**. busybox has no
+  `devmem`, so a 21 KB static `devmem` (armv7, musl; built with `zig cc`) was pushed to `/tmp` (tmpfs).
+- Before the write, all six registers were 0 except `0x0700010c = 0x0000b016`, which is rewritten at every boot,
+  including after a power loss.
+- Sequence: `devmem 0x07000108 0x5aa5a55a` (readback OK), then a plain `reboot`. **About 12 s later the BootROM FEL
+  device was on USB**: `sunxi-fel version` gives `AWUSBFEX soc=00001816(V536)` (the SID it also prints is per-unit
+  and not recorded). `sunxi-fel wdreset` then rebooted it straight back into Linux (28 s). boot0 had cleared the flag,
+  so there was no FEL loop.
+- **Prerequisite: root, which on a stock unit itself needs physical access.** On the test unit, root came from the
+  owner's adb hook, installed earlier **through FEL**: doc 02 (FEL via the SD-card stub, full backup), then doc 08
+  (USB adb through a DTB patch written with `sunxi-fel spiflash-write`), then doc 11 (adbd on TCP 5555 plus the
+  `S98usbadb` overlay hook). A stock unit runs no adbd, the
+  `tc_daemon` FIFO is root-only (§18.1), and DebugIPC is loopback-only (§15.2). No remote path to root was found.
+  The other way in is the serial console with the default password (§19), which also needs the case open.
+- **Impact, scoped accordingly:** for someone who already has root, the register write replaces the SD card or
+  button step. The unit can be sent to FEL and re-flashed over USB (doc 02) without touching it again, which is
+  convenient for development. It would matter for security only if a remote root path were found later.
+
+### 20.3 Telling a power loss from a warm reboot
+
+| Witness | Warm / watchdog reboot | After a 30 s power loss |
+|---|---|---|
+| `/sys/class/watchdog/watchdog0/bootstatus` | 0 | 0 |
+| **`/sys/devices/platform/soc/pmu0/poweron_reason`** | **0x00** | **0x04** |
+| **AXP2101 register 0x20** (power-on status) | **0x0** | **0x4**: bit 2, VBUS inserted (AXP2101 datasheet; inferred) |
+| AXP2101 register 0x21 (power-off status) | 0x0 | 0x0 (power simply vanished; no off-reason latched) |
+| `ParkMonitor* powerOn status` (dmesg) | 0 | 0 |
+| R_PRCM GPR `0x0700010c` | 0xb016 | 0xb016 (rewritten every boot) |
+| System clock | correct | **correct**: `rtc0` is an external PCF8563 (i2c-2, 0x51) that kept time with no power, so it has a backup supply |
+| `otadata` (§17.2) | unchanged | unchanged |
+
+So `poweron_reason` (the AXP2101 PMIC's power-on status) is the only reliable cold-start marker, and nothing records
+why power went away. This fits a unit that is designed to lose power when the car stops.
+
+**AXP register interface:** the kernel's `axp_regs_store` (Thumb-2, kernel 0xc01fced8) parses
+`"<hex address> <decimal count>"`. An address of 0xff or below only selects registers for `cat axp_regs`; a value
+above 0xff is treated as a **register write** (`addr = v >> 16`, two data bytes). A safe read is
+`printf "20 2" > /sys/class/axp/axp_regs; cat /sys/class/axp/axp_regs`. Any other input fails with `EINVAL` and
+`axp_regs_store: 146` in dmesg.

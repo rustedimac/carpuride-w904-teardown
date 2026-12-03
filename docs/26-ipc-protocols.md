@@ -16,7 +16,7 @@ only.
 
 | Endpoint | Kind | Created by | Direction | Protocol | Tag |
 |---|---|---|---|---|---|
-| `/dev/tc-daemon-fifo` | FIFO, mode 0777, on devtmpfs (recreated every boot) | `tc_daemon` | `sdvcam` to `tc_daemon` | ASCII line plus CR LF (section 2) | static (w3/0005, w4/0009) |
+| `/dev/tc-daemon-fifo` | FIFO, created with mode 0777 but **0755 live** (umask; root-only writers, doc 29 §18.1), on devtmpfs (recreated every boot) | `tc_daemon` | `sdvcam` to `tc_daemon` | ASCII line plus CR LF (section 2) | static (w3/0005, w4/0009) |
 | `/tmp/event/unix.domain` | AF_UNIX stream, `listen(5)` | `sdvcam` (`EventManager::InitUdevMonitor` 0xe1778) | `udev_handler` to `sdvcam` | 8-byte hot-plug message (section 3) | static (w3/0006, w4/0009) |
 | `/tmp/event/btssinklink_cmd.domain{read,write}` | FIFO pair | `bts_daemon is_sink=1` (service) | `sdvcam` to `bts_daemon` on `…read`; replies and events back on `…write` | IPCLinkCmd frames (sections 4-6) | static (w3/0007, w4/0006, w5/0003) |
 | `/tmp/event/btssourcelink_cmd.domain{read,write}` | FIFO pair | `bts_daemon is_sink=0` | same direction rule | same | static; exists only with BT audio-out enabled |
@@ -67,8 +67,8 @@ is_sink=1|0`, `STOP-TCLINKAPP`, `START-TCLINKAPP`. Around a `tclink` restart `sd
 `/tmp/tclink_cmd.domain` and `/tmp/tclink_data.domain`; `LinkTcV2` (lambda 0x36adc8) repeats stop/start up to 5
 times [static; w3/0005, w4/0009].
 
-**Safety note [static; w3/0005, w4/0009].** `<args>` goes unescaped into a root `system()` line and the FIFO is mode
-0777, so any local process that can open it can run commands as root by putting shell metacharacters in the argument
+**Safety note [static; w3/0005, w4/0009].** `<args>` goes unescaped into a root `system()` line. The code asks for mode
+0777, but live the FIFO is 0755 (doc 29 §18.1), so only root can write it; any process that can open it can run commands as root by putting shell metacharacters in the argument
 text. Treat this as a documented hook, and as a reason not to expose a shell to untrusted users. The SD-card
 `tclink.sh` path (root exec of a script from vfat media) is the same mechanism (summarised in w3/0022; the
 underlying finding is outside this document's file list).
@@ -560,10 +560,10 @@ map (W3's decimal 58, 61, 66... equal W5's 0x3a, 0x3d, 0x42...). **Corrected (do
 - [ ] `ls -l /tmp/event` on the live unit: confirm the cmd FIFOs are mode 0666 and that `...domainread` / `...domainwrite` roles match section 4 (w5/0003). — partly answered, doc 29 §3: mode is 0644, not 0666 (corrected); both FIFOs held open by both daemons, fd access modes not read.
 - [x] Confirm the READY gating: does `bts_daemon` hold commands until cmd 1 arrives (`Command size:` log after READY), and does anything else open the gate (w5/0005, 0x1afc0, 0x1cf34). — **settled live 2026-12-03, doc 29 §11.2:** confirmed, `Command size:N` after READY and SYNC_COMMAND_PROCESS (3 times, N = 4, 3, 3); other gate openers not tested.
 - [ ] Settle C11/C12: log which internal ids the wrappers post for cmds 12, 64, 73, 91 and 92 (w3/0009, w5/0005).
-- [ ] Whether a length field larger than the data actually written crashes or stalls `bts_daemon` (`ParseIPCLinkFrame` 0x8cd08 does not check it; w5/0004). Do not test on a unit whose Bluetooth you cannot restore.
+- [x] Whether a length field larger than the data actually written crashes or stalls `bts_daemon` (`ParseIPCLinkFrame` 0x8cd08 does not check it; w5/0004). Do not test on a unit whose Bluetooth you cannot restore. **Crashes, doc 29 §18.2:** an 11-byte frame declaring 1 MiB makes `Checksum` (0x91454) read off the heap (SIGSEGV). Separately, any manager command before INIT crashes it too.
 - [ ] Meaning of control byte 0xFC and whether anything produces it (w3/0008, w4/0006).
 - [ ] Flow audio: meaning of the type byte, PCM format (rate, channels, SCO or mSBC) during a real call, and whether stock settings ever select cross mode (w3/0011, w3/0022 item 5).
 - [ ] Which hot-plug helper wins at boot (`/proc/sys/kernel/hotplug` after boot), whether udisk, hdmi, cvbs, usb2host and ts messages ever matter, and whether the `vin-hotplug` rule sends anything (w3/0006, w3/0022 item 9). — partly answered, doc 29 §6: `/proc/sys/kernel/hotplug` is empty after boot (no kernel helper); the rest not checked.
-- [ ] Test the 0777 `/dev/tc-daemon-fifo` argument injection on the live unit before relying on it (w3/0005; static finding, not yet run).
+- [x] Test the 0777 `/dev/tc-daemon-fifo` argument injection on the live unit before relying on it (w3/0005; static finding, not yet run). **Confirmed live, doc 29 §18.1** (marker file created as root); the FIFO is 0755 live, not 0777.
 
 Out of area, carried in w3/0022 and not listed here: `tca` otadata write, `tc_daemon reboot` behaviour.

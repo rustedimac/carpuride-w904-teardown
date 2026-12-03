@@ -300,11 +300,11 @@ UART console on PH7/PH8 at 115200 is the cheapest source (zero flash writes).
       "normal mode: with secure monitor"), boot mode, bootcmd rewrite. Settles whether the eFuse secure bit is burnt.
 - [ ] Does typing `2` on the UART during boot0 enter FEL ("detected user input 2")? (SD-free recovery path)
 - [ ] Can autoboot be interrupted at `bootdelay=0` (CONFIG_ZERO_BOOTDELAY_CHECK)? (U-Boot shell without FEL)
-- [ ] Does the software reboot-to-FEL flag ("eraly jump fel") work from Linux (`reboot efex` or the RTC GPR magic)?
+- [x] Does the software reboot-to-FEL flag ("eraly jump fel") work from Linux (`reboot efex` or the RTC GPR magic)? **Yes, via the register, doc 29 §20.2:** writing `0x5AA5A55A` to R_PRCM GPR `0x07000108` (mmap of `/dev/mem`) and rebooting lands in FEL; `reboot efex` itself does not work on this build (§20.1).
 - [ ] Are LRADC recovery/fastboot keys wired (thresholds 0x10-0x13 / 0x2-0x8)? Holding one would select a nonexistent
       `recovery` partition.
-- [ ] Is the `[fel_key]` / misc-partition efex path really inactive (section 6 step 3)?
-- [ ] Does the kernel feed `sunxi-wdt` until sdvcam opens it? (sets the real budget for init hooks)
+- [ ] Is the `[fel_key]` / misc-partition efex path really inactive (section 6 step 3)? Misc part **confirmed inactive live, doc 29 §20.1** (no misc partition; busybox `write misc` fails). `[fel_key]` not tested.
+- [ ] Does the kernel feed `sunxi-wdt` until sdvcam opens it? (sets the real budget for init hooks) Partly answered, doc 29 §18.3: the kernel arms it at 0.71 s with a 16 s timeout and `sdvcam` takes it over at about 3.6 s; whether the kernel feeds it in between is untested.
 - [ ] Confirm on the stock rootfs that `ps` shows no adbd and no crond and `/etc/rc.d` is ignored.
 - [ ] Decompiler check of boot0 (0x0-0xC000, Thumb-2, base 0x20000): add_sum / u-boot head checksum checks, and when
       "ready to burn secure bit" runs.
