@@ -68,7 +68,7 @@ and (for the performance section) an iPhone actively running wireless CarPlay.
 | | |
 |---|---|
 | Wi-Fi/BT combo | **Realtek RTL8733BS** (`/dev/ttyS1`; `RTW_RECV_THREAD`) |
-| Wi-Fi mode | AP (`hostapd` + `udhcpd`); SSID `Carlink-ed52fa`, unit `192.168.43.1`, DHCP `.150–.200` |
+| Wi-Fi mode | AP (`hostapd` + `udhcpd`); SSID `Carlink-xxxxxx`, unit `192.168.43.1`, DHCP `.150–.200` |
 | Wi-Fi MAC | `XX:XX:XX:XX:XX:XX` |
 | Bluetooth | `bts_daemon is_sink=1` — ⚠ flagged: project needs A2DP **source** (unit→car); revisit this flag |
 | Audio codec | `sunxi-internal-codec` (ALSA; `LIBASOUND_THREAD_SAFE=0`) |

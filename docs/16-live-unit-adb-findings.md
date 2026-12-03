@@ -17,7 +17,7 @@ made was adding the `S98usbadb`/`S99diagw904` overlay hooks (adb enablement).
 ---
 
 ## 1. Access (summary; detail in doc 11)
-- Unit is its own Wi-Fi AP `Carlink-ed52fa`, `192.168.43.1`. Root shell:
+- Unit is its own Wi-Fi AP `Carlink-xxxxxx`, `192.168.43.1`. Root shell:
   `adb connect 192.168.43.1:5555` → **root (Uid 0), unauthenticated**.
 - **USB-ADB also live and persistent** (serial `20080411`, `18d1:0002`): both
   transports survive reboot via overlay hooks `S98usbadb` (USB gadget + adbd) and
