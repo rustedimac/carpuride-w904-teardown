@@ -86,6 +86,10 @@ Other strings: `_keepalive._dns-sd._udp.local` (libdns_sd +0x162), `.local` (mdn
 `_googlecast._tcp`; Android Auto uses its own `wifi_discovery` handshake, not mDNS. (static)
 A `_hap._tcp` sighting on a LAN should not be mistaken for a HomeKit device.
 
+**UDP 3721 (DebugIPC) [static + live, doc 29 §15.2].** Besides mDNS, `tclink` runs Apple CoreUtils' DebugIPC agent
+(`libAirPlay` -> `DebugIPC_EnsureInitialized`). It listens on UDP 3721, bound to `0.0.0.0`, and joins multicast
+232.5.15.73, so it is reachable from hotspot clients. What it answers is untested.
+
 ## 3. Hostname / URL inventory
 
 | String | Holder (offset) | What it does | Confidence |

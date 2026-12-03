@@ -75,7 +75,8 @@ Evidence: `CommandProcess` case 5 in `CommandRecivedCallback` `0x21150`.
 ### 3.4 Bluetooth address derivation **[static]**
 
 - `GetSerialBtAddr` (`0x1a864`) parses the `sunxi_serial` line of `/sys/class/sunxi_info/sys_info` and copies 4 bytes of it into `bd_addr[2..5]`. Bytes 0-1 stay 0. The address is set with `hci_set_bd_addr` (`0x6bd80`).
-- The source role adds 1 to the last byte.
+- The source role adds 1 to the last byte. (Doc 29 §15.3: the flag is `config[100]` == 0; no code found writing bytes 0-1,
+  which are non-zero live, so their origin is not traced.)
 - Realtek init also reads `/lib/firmware/bt/bdaddr` and `rtk_btconfig.txt`. Which address the chip finally uses is **needs-runtime**. (Settled live, doc 29 §9: serial-derived. Address bytes 2-5 equal the first 4 serial bytes; there is no `bdaddr` file and no BD_ADDR config entry. **Corrected:** bytes 0-1 are not zero live.)
 - This is per-unit identity. Location only is recorded here; no value.
 
